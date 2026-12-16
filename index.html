@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="葱星漫步" />
+  <meta name="theme-color" content="#13223e" />
+  <title>葱星漫步 · OnionWalk — 洋葱星球微缩沙盘专注番茄钟</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
+  <link rel="apple-touch-icon" href="./assets/icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body class="mode-planet time-day weather-clear">
+  <!-- Full-Viewport Diorama Canvas Stage -->
+  <main id="stage" class="stage" aria-label="洋葱星球微缩沙盘舞台">
+    <!-- Planet Overview Layer -->
+    <section id="planetView" class="map-layer active" aria-label="洋葱星球总沙盘">
+      <div class="diorama-frame" id="planetFrame">
+        <img id="planetImg" class="diorama-img" src="./assets/diorama_planet.jpg" alt="洋葱星球全景微缩沙盘" />
+        <div class="lighting-veil"></div>
+        <div id="planetPins" class="pin-layer"></div>
+      </div>
+    </section>
+
+    <!-- Single Continent Zoomed Layer -->
+    <section id="continentView" class="map-layer" aria-label="单大陆微缩沙盘">
+      <div class="diorama-frame" id="continentFrame">
+        <img id="continentImg" class="diorama-img" src="./assets/diorama_fanyi.jpg" alt="当前大陆微缩沙盘" />
+        <div class="lighting-veil"></div>
+        <!-- Curved SVG Route + Golden Walked Progress -->
+        <svg id="routeSvg" class="route-svg" viewBox="0 0 1000 562.5" preserveAspectRatio="none" aria-hidden="true">
+          <defs>
+            <filter id="goldGlow" x="-30%" y="-30%" width="160%" height="160%">
+              <feGaussianBlur stdDeviation="4" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+          </defs>
+          <path id="routeBasePath" class="route-base" d="" />
+          <path id="routeWalkedPath" class="route-walked" d="" filter="url(#goldGlow)" />
+        </svg>
+        <!-- Landmark Pins -->
+        <div id="landmarkPins" class="pin-layer"></div>
+        <!-- Animated Traveler & Buddy Token -->
+        <div id="travelerMarker" class="traveler-marker" aria-live="polite">
+          <div id="travelerBubble" class="traveler-bubble"></div>
+          <div class="traveler-pair">
+            <div id="travelerAvatar" class="traveler-avatar"></div>
+            <div id="buddyAvatar" class="buddy-avatar"></div>
+          </div>
+          <div class="traveler-shadow"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 60fps Weather & Aurora Particle Overlay -->
+    <canvas id="weatherCanvas" class="weather-canvas" aria-hidden="true"></canvas>
+
+    <!-- Floating Landmark Micro-Lore Card (Non-interrupting) -->
+    <aside id="lorePopover" class="lore-popover hidden" role="dialog" aria-label="地标图鉴">
+      <button id="loreCloseBtn" class="icon-close" aria-label="关闭地标卡">×</button>
+      <div class="lore-tag" id="loreTag">繁奕大陆 · 地标</div>
+      <h3 class="lore-title" id="loreTitle">霄月海港</h3>
+      <p class="lore-desc" id="loreDesc"></p>
+      <div class="lore-species" id="loreSpecies"></div>
+    </aside>
+  </main>
+
+  <!-- Concept-4 Style Top Floating Frosted-Glass HUD -->
+  <header id="topHud" class="top-hud">
+    <div class="hud-left">
+      <div class="pill-group view-switcher" role="tablist" aria-label="沙盘视图切换">
+        <button id="btnPlanetView" class="hud-pill active" role="tab" aria-selected="true">
+          <span class="pill-ico">🌍</span><span>洋葱星球总沙盘</span>
+        </button>
+        <button id="btnContinentView" class="hud-pill" role="tab" aria-selected="false">
+          <span class="pill-ico">📍</span><span id="activeContinentLabel">繁奕大陆</span>
+        </button>
+      </div>
+
+      <label class="hud-pill sandbox-pill" title="公司内部体验开关：一键解锁全部五大陆与自由天气">
+        <input type="checkbox" id="sandboxToggle" />
+        <span class="toggle-track"><span class="toggle-thumb"></span></span>
+        <span class="sandbox-label">内部体验：全大陆解锁</span>
+      </label>
+
+      <button id="btnZenMode" class="hud-pill icon-only-sm" title="切换纯净桌面摆件模式">
+        <span>🖼️</span><span class="hide-sm">纯净摆件</span>
+      </button>
+    </div>
+
+    <div class="hud-right">
+      <button id="btnCollectorPill" class="hud-pill stat-pill" title="查看葱能收集器与AI晨上传状态">
+        <span class="battery-ico">🔋</span>
+        <span id="collectorTierText">拓荒葱</span>
+        <span class="pill-divider">·</span>
+        <strong id="energyCountText">0 葱能</strong>
+      </button>
+      <button id="btnAlbumPill" class="hud-pill stat-pill accent-pill" title="打开星阶印章册与洋葱图鉴">
+        <span>⭐</span>
+        <span id="starRankText">星阶·初辉</span>
+        <span class="pill-badge" id="stampCountBadge">0 章</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Exit Zen Mode Floating Pill -->
+  <button id="btnExitZen" class="exit-zen-btn hidden">退出纯净摆件</button>
+
+  <!-- FocusWalk Calm Bottom Control Dock -->
+  <section id="bottomDock" class="bottom-dock" aria-label="专注漫步控制台">
+    <!-- Planet Overview Hint Bar (shown in Planet mode when idle) -->
+    <div id="planetDockHint" class="planet-dock-hint">
+      <div class="planet-dock-copy">
+        <div class="planet-dock-title">点击沙盘上的任意大陆进入漫步</div>
+        <div class="planet-dock-sub" id="planetSummarySub">AI「晨」已就绪 · 当前驻留：繁奕大陆 · 累计专注 0 分钟</div>
+      </div>
+      <button id="btnQuickEnter" class="primary-cta compact">进入当前大陆 →</button>
+    </div>
+
+    <!-- Continent Setup Dock (shown in Continent mode when idle) -->
+    <div id="setupDock" class="setup-dock hidden">
+      <div class="setup-row setup-row-top">
+        <div class="seg-control" role="group" aria-label="计时模式">
+          <button class="seg-btn active" data-timer-mode="countdown">⏳ 专注倒计时</button>
+          <button class="seg-btn" data-timer-mode="freewalk">♾️ 自由漫步</button>
+        </div>
+
+        <div id="durationPicker" class="duration-pills" role="group" aria-label="专注时长">
+          <button class="dur-btn demo-pill" data-seconds="15" title="15秒极速体验完整漫步、奇遇与明信片盖章">⚡ 15秒体验</button>
+          <button class="dur-btn" data-seconds="900">15分</button>
+          <button class="dur-btn active" data-seconds="1500">25分</button>
+          <button class="dur-btn" data-seconds="2700">45分</button>
+          <button class="dur-btn" data-seconds="3600">60分</button>
+          <button class="dur-btn" data-seconds="5400">90分</button>
+        </div>
+
+        <div id="freewalkHint" class="freewalk-hint hidden">不限时长正计时 · 随时结束如实结算</div>
+      </div>
+
+      <div class="setup-row setup-row-mid">
+        <div class="category-pills" id="categoryPills">
+          <button class="cat-btn active" data-cat="数学/理科">📐 数学/理科</button>
+          <button class="cat-btn" data-cat="阅读/背诵">📖 阅读/背诵</button>
+          <button class="cat-btn" data-cat="深度办公">💻 深度办公</button>
+          <button class="cat-btn" data-cat="写作业/自习">✍️ 写作业/自习</button>
+        </div>
+        <input id="goalInput" class="goal-input" type="text" maxlength="24" placeholder="本次小目标（选填，如：攻克一次函数）" />
+      </div>
+
+      <div class="setup-row setup-row-actions">
+        <div class="secondary-tools">
+          <button id="btnOpenRoster" class="ghost-btn">
+            <span id="dockTravelerBadge">🧑‍🚀 李狗蛋 + 布尼尼</span>
+          </button>
+          <button id="btnOpenAtmosphere" class="ghost-btn">
+            <span id="dockAtmosBadge">🌤️ 晴昼 · 晴风 · 静音</span>
+          </button>
+        </div>
+
+        <button id="btnStartFocus" class="primary-cta">
+          <span class="cta-spark">✦</span>
+          <span>开始专注漫步</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Active Focusing HUD (Ultra-calm, low-distraction) -->
+    <div id="focusDock" class="focus-dock hidden">
+      <div class="focus-left">
+        <div class="focus-timer-display" id="focusTimerDisplay">25:00</div>
+        <div class="focus-meta">
+          <div class="focus-goal-line">
+            <span class="focus-cat-tag" id="focusCatTag">数学/理科</span>
+            <span id="focusGoalText">专注漫步中</span>
+          </div>
+          <div class="focus-route-line" id="focusRouteLine">正从 霖泽·洋葱学园 走向 明浩湖 · 本次已漫步 0.00 km</div>
+        </div>
+      </div>
+
+      <div class="focus-actions">
+        <button id="btnFocusAudio" class="ghost-btn icon-pill" title="时空与自然声景混音">
+          <span id="focusAudioIcon">🔇</span><span>声景</span>
+        </button>
+        <button id="btnPauseResume" class="ghost-btn">⏸ 暂停</button>
+        <button id="btnFinishEarly" class="finish-btn" title="无惩罚结算：如实记录已走里程与收集到的葱能">✓ 提前结束并结算</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Drawer 1: Traveler & Buddy Selector (洋葱全人设 10 旅人 + 5 伙伴) -->
+  <div id="rosterModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="选择同行旅人与伙伴">
+    <div class="modal-panel wide-panel">
+      <div class="modal-header">
+        <div>
+          <h2>🧑‍🚀 选择同行旅人与随行伙伴</h2>
+          <p class="modal-sub">全员来自《洋葱学园》世界观设定 · 切换后立即在微缩沙盘中同步登场</p>
+        </div>
+        <button class="modal-close" data-close="rosterModal" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <h3 class="section-heading">漫步旅人（10 位学园角色）</h3>
+        <div id="travelerGrid" class="roster-grid"></div>
+
+        <h3 class="section-heading">随行伙伴（5 种洋葱物种 / AI）</h3>
+        <div id="buddyGrid" class="buddy-grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Drawer 2: Time / Weather / 4-Track Spatial Soundscape Mixer -->
+  <div id="atmosphereModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="时空天气与自然声景">
+    <div class="modal-panel medium-panel">
+      <div class="modal-header">
+        <div>
+          <h2>🌦️ 时空天气与自然声景混音</h2>
+          <p class="modal-sub">纯 Web Audio 实时合成 · 靠近海港/湖泊时水声自然放大，特殊天气可邂逅稀有老师与邮戳</p>
+        </div>
+        <button class="modal-close" data-close="atmosphereModal" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="atmos-section">
+          <div class="atmos-label">时段光影</div>
+          <div class="chip-row" id="timeChips">
+            <button class="chip-btn active" data-time="auto">🕒 跟随真实时间</button>
+            <button class="chip-btn" data-time="day">☀️ 晴昼</button>
+            <button class="chip-btn" data-time="dusk">🌇 黄昏</button>
+            <button class="chip-btn" data-time="night">🌌 极夜星空</button>
+          </div>
+        </div>
+
+        <div class="atmos-section">
+          <div class="atmos-label">动态天气（触发不同奇遇与稀有邮戳）</div>
+          <div class="chip-row" id="weatherChips">
+            <button class="chip-btn active" data-weather="clear">🍃 晴朗微风</button>
+            <button class="chip-btn" data-weather="rain">🌧️ 细雨绵绵</button>
+            <button class="chip-btn" data-weather="snow">❄️ 漫天飘雪</button>
+            <button class="chip-btn" data-weather="aurora">✨ 极光 / 涡洋紫电</button>
+          </div>
+        </div>
+
+        <div class="atmos-section mixer-box">
+          <div class="mixer-header">
+            <span class="atmos-label">4 轨自然声景混音器</span>
+            <button id="btnToggleSound" class="sound-master-btn">🔇 点击开启自然声景</button>
+          </div>
+          <div class="slider-list">
+            <label class="slider-row">
+              <span>🌊 海浪与湖水</span>
+              <input type="range" id="volWater" min="0" max="100" value="45" />
+              <span class="vol-val" id="valWater">45%</span>
+            </label>
+            <label class="slider-row">
+              <span>🌧️ 细雨与落雪</span>
+              <input type="range" id="volRain" min="0" max="100" value="0" />
+              <span class="vol-val" id="valRain">0%</span>
+            </label>
+            <label class="slider-row">
+              <span>🍃 林风与稻浪</span>
+              <input type="range" id="volWind" min="0" max="100" value="35" />
+              <span class="vol-val" id="valWind">35%</span>
+            </label>
+            <label class="slider-row">
+              <span>🔔 能源塔与晶洞谐振</span>
+              <input type="range" id="volChime" min="0" max="100" value="25" />
+              <span class="vol-val" id="valChime">25%</span>
+            </label>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 3: Post-Walk Postcard, Commemorative Stamp & Encounter Settlement -->
+  <div id="settlementModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="本次漫步勘探明信片">
+    <div class="modal-panel settlement-panel">
+      <div class="settlement-kicker" id="settlementKicker">✦ AI「晨」已将本次葱能上传至星球内核 ✦</div>
+
+      <div class="postcard" id="postcardCard">
+        <div class="postcard-map-wrap">
+          <img id="postcardImg" class="postcard-img" src="./assets/diorama_fanyi.jpg" alt="明信片沙盘风景" />
+          <svg id="postcardSvg" class="postcard-svg" viewBox="0 0 1000 562.5" preserveAspectRatio="none">
+            <path id="postcardTrail" class="postcard-trail" d="" />
+            <circle id="postcardEndDot" cx="500" cy="300" r="14" fill="#fde047" stroke="#ffffff" stroke-width="5" />
+          </svg>
+          <div class="postcard-weather-badge" id="postcardWeatherBadge">繁奕大陆 · 晴昼</div>
+        </div>
+
+        <div class="postcard-footer">
+          <div class="postcard-metrics">
+            <div class="postcard-goal" id="postcardGoal">数学/理科 · 专注漫步</div>
+            <div class="postcard-numbers" id="postcardNumbers">25 分钟 · 2.00 km</div>
+            <div class="postcard-energy" id="postcardEnergy">收集葱能 +250 · 李狗蛋 &amp; 布尼尼</div>
+            <div class="postcard-date" id="postcardDate">平衡纪元 · 2026-12-16</div>
+          </div>
+
+          <div class="postal-stamp" id="postalStamp">
+            <div class="stamp-ring">
+              <div class="stamp-top" id="stampTop">洋葱星球</div>
+              <div class="stamp-icon" id="stampIcon">🐇</div>
+              <div class="stamp-name" id="stampName">霄月海港</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Condition-Triggered Encounter Card -->
+      <div class="encounter-card" id="encounterCard">
+        <div class="encounter-avatar" id="encounterAvatar">👨‍🏫</div>
+        <div class="encounter-content">
+          <div class="encounter-badge-row">
+            <span class="encounter-tag" id="encounterTag">路上偶遇 · 名师彩蛋</span>
+            <span class="encounter-new hidden" id="encounterNewBadge">NEW 图鉴点亮</span>
+          </div>
+          <div class="encounter-title" id="encounterTitle">偶遇张无限老师</div>
+          <p class="encounter-story" id="encounterStory"></p>
+          <div class="encounter-quote" id="encounterQuote"></div>
+        </div>
+      </div>
+
+      <div class="settlement-actions">
+        <button id="btnDownloadPostcard" class="ghost-btn dark-ghost">📥 保存明信片 (PNG)</button>
+        <button id="btnSavePostcard" class="primary-cta">✨ 收入星阶印章册</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 4: Star-Rank Stamp Album, Stats & Worldview Codex -->
+  <div id="albumModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="星阶印章册与洋葱图鉴">
+    <div class="modal-panel wide-panel tall-panel">
+      <div class="modal-header">
+        <div>
+          <h2>⭐ 星阶印章册与洋葱星球图鉴</h2>
+          <p class="modal-sub">每次专注都在沙盘留下痕迹，驱动能源塔消解涡洋 · 离线仅存本机</p>
+        </div>
+        <button class="modal-close" data-close="albumModal" aria-label="关闭">×</button>
+      </div>
+
+      <div class="album-tabs" role="tablist">
+        <button class="album-tab active" data-album-tab="stats">📊 专注统计与印章日历</button>
+        <button class="album-tab" data-album-tab="codex">📖 名师偶遇与物种图鉴</button>
+        <button class="album-tab" data-album-tab="landmarks">🗺️ 五大陆地标志</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Tab 1: Stats + Collector + Star Rank + Calendar + History -->
+        <div id="albumTabStats" class="album-tab-pane active">
+          <div class="kpi-grid" id="albumKpiGrid"></div>
+          <div class="progression-grid" id="albumProgressionGrid"></div>
+          <h3 class="section-heading">本月纪念印章日历</h3>
+          <div id="stampCalendar" class="stamp-calendar"></div>
+          <h3 class="section-heading">历史漫步明信片（点击重温）</h3>
+          <div id="historyList" class="history-list"></div>
+        </div>
+
+        <!-- Tab 2: Encounters Codex -->
+        <div id="albumTabCodex" class="album-tab-pane">
+          <div class="codex-progress" id="codexProgressBar"></div>
+          <div id="codexGrid" class="codex-grid"></div>
+        </div>
+
+        <!-- Tab 3: Landmarks Codex -->
+        <div id="albumTabLandmarks" class="album-tab-pane">
+          <div id="landmarksCodex" class="landmarks-codex"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
