@@ -12,7 +12,11 @@ import {
   CATEGORY_COLORS,
   renderTravelerSvg,
 } from './data/worldview.js';
-import { OnionDiorama25D } from './scene/diorama25d.js';
+import {
+  OnionDiorama25D,
+  buildTravelerFigurineSvg,
+  buildBuddyFigurineSvg,
+} from './scene/diorama25d.js';
 import { drawCartographicMap, drawStampCanvas } from './ui/cartography.js';
 import { SoundscapeEngine } from './audio/soundscape.js';
 
@@ -134,6 +138,7 @@ class OnionWalkV2 {
 
     this.calendarYear = new Date().getFullYear();
     this.calendarMonth = new Date().getMonth();
+    this.codexFilter = 'all';
     this.pendingPostcard = null;
     this.activeViewedPostcard = null;
     this.stampThumbCache = {};
@@ -225,11 +230,13 @@ class OnionWalkV2 {
 
       // Planet switcher
       planetModal: document.getElementById('planetModal'),
+      planetProgressPill: document.getElementById('planetProgressPill'),
       planetOverlayPins: document.getElementById('planetOverlayPins'),
       continentCardsGrid: document.getElementById('continentCardsGrid'),
 
       // Wardrobe
       wardrobeModal: document.getElementById('wardrobeModal'),
+      wardrobePreviewStage: document.getElementById('wardrobePreviewStage'),
       hatGrid: document.getElementById('hatGrid'),
       coatGrid: document.getElementById('coatGrid'),
       buddyGrid: document.getElementById('buddyGrid'),
@@ -286,6 +293,7 @@ class OnionWalkV2 {
       // Journal
       journalModal: document.getElementById('journalModal'),
       journalStreakBadge: document.getElementById('journalStreakBadge'),
+      journalOnionRibbon: document.getElementById('journalOnionRibbon'),
       calMonthTitle: document.getElementById('calMonthTitle'),
       btnPrevMonth: document.getElementById('btnPrevMonth'),
       btnNextMonth: document.getElementById('btnNextMonth'),
@@ -295,6 +303,7 @@ class OnionWalkV2 {
       journalCatRows: document.getElementById('journalCatRows'),
       journalHistoryList: document.getElementById('journalHistoryList'),
       rankContent: document.getElementById('rankContent'),
+      codexFilterBar: document.getElementById('codexFilterBar'),
       codexProgress: document.getElementById('codexProgress'),
       codexCards: document.getElementById('codexCards'),
 
@@ -566,10 +575,11 @@ class OnionWalkV2 {
       this.el.postcardFlipInner.classList.remove('is-flipped');
     });
 
-    // Journal tabs & month switch
+    // Journal tabs, ribbon shortcut & month switch
     document.querySelectorAll('[data-jtab]').forEach((btn) => {
       btn.addEventListener('click', () => this.switchJournalTab(btn.dataset.jtab));
     });
+    this.el.journalOnionRibbon.addEventListener('click', () => this.switchJournalTab('rank'));
     this.el.btnPrevMonth.addEventListener('click', () => {
       this.calendarMonth--;
       if (this.calendarMonth < 0) {
@@ -577,6 +587,7 @@ class OnionWalkV2 {
         this.calendarYear--;
       }
       this._renderJournalCalendar();
+      this._renderJournalStats();
     });
     this.el.btnNextMonth.addEventListener('click', () => {
       this.calendarMonth++;
@@ -585,6 +596,7 @@ class OnionWalkV2 {
         this.calendarYear++;
       }
       this._renderJournalCalendar();
+      this._renderJournalStats();
     });
 
     // Focus Guard tab-switch detection
@@ -1554,6 +1566,7 @@ class OnionWalkV2 {
   /* ---------------- Planet Sandtable Gallery Modal ---------------- */
 
   _renderPlanetModal() {
+    this.el.planetProgressPill.textContent = `⚡ ${this.state.totalEnergy} 葱能 · 累计专注 ${Math.floor(this.state.totalFocusSec / 60)} 分钟`;
     this.el.planetOverlayPins.innerHTML = '';
     this.el.continentCardsGrid.innerHTML = '';
 
@@ -1574,8 +1587,9 @@ class OnionWalkV2 {
       card.innerHTML = `
         <img src="${c.image}" alt="${c.name}" />
         <div class="cont-card-body">
-          <div style="font-size:14px;font-weight:700">${c.icon} ${c.name} ${isCur ? '· 当前' : ''}</div>
-          <div style="font-size:11.5px;color:#cbd5e1;margin-top:2px">${unlocked ? c.subtitle : `🔒 需${c.unlockHint}`}</div>
+          <div style="font-size:14px;font-weight:800">${c.icon} ${c.name} ${isCur ? '<span style="color:#c93d32">· 当前</span>' : ''}</div>
+          <div class="cont-meta">${unlocked ? c.subtitle : `🔒 需${c.unlockHint}`}</div>
+          <div class="cont-meta">${c.stops.length} 处地标 · 环岛 ${c.loopKm} km</div>
         </div>
       `;
       card.addEventListener('click', () => this.switchContinent(c.id));
@@ -1614,6 +1628,24 @@ class OnionWalkV2 {
   /* ---------------- Wardrobe Modal ---------------- */
 
   _renderWardrobeModal() {
+    const traveler = TRAVELERS.find((x) => x.id === this.state.selectedTravelerId) || TRAVELERS[0];
+    const coat = COATS.find((x) => x.id === this.state.selectedCoatId) || COATS[0];
+    const hat = HATS.find((x) => x.id === this.state.selectedHatId) || HATS[0];
+    const buddy = BUDDIES.find((x) => x.id === this.state.selectedBuddyId) || BUDDIES[0];
+
+    this.el.wardrobePreviewStage.innerHTML = `
+      <div class="wardrobe-pedestal-figs">
+        ${buildTravelerFigurineSvg({ traveler, hatId: hat.id, coat, idSuffix: 'Preview' })}
+        ${buildBuddyFigurineSvg(buddy.id, 'Preview')}
+      </div>
+      <div class="wardrobe-stage-meta">
+        <div class="wardrobe-stage-name">${traveler.name}</div>
+        <div class="wardrobe-stage-role">${traveler.role}</div>
+        <div class="wardrobe-stage-tags">${hat.badge} ${hat.name} · ${coat.name}<br/>${buddy.icon} ${buddy.name} 随行</div>
+        <div class="wardrobe-stage-desc">${hat.desc}</div>
+      </div>
+    `;
+
     this.el.hatGrid.innerHTML = HATS.map(
       (h) => `<button class="select-chip ${h.id === this.state.selectedHatId ? 'active' : ''}" data-hat="${h.id}">${h.badge} ${h.name}</button>`
     ).join('');
@@ -1636,10 +1668,10 @@ class OnionWalkV2 {
 
     this.el.buddyGrid.innerHTML = BUDDIES.map(
       (b) => `
-        <button class="dark-card-btn ${b.id === this.state.selectedBuddyId ? 'active' : ''}" data-buddy="${b.id}">
-          <div style="font-size:15px;font-weight:700">${b.icon} ${b.name}</div>
-          <div style="font-size:11px;color:#c4b5fd">${b.origin}</div>
-          <div style="font-size:11px;color:#cbd5e1;margin-top:4px">${b.bio}</div>
+        <button class="cream-card-btn ${b.id === this.state.selectedBuddyId ? 'active' : ''}" data-buddy="${b.id}">
+          <div style="font-size:14px;font-weight:800">${b.icon} ${b.name}</div>
+          <div style="font-size:11px;font-weight:700;color:#c93d32;margin-top:2px">${b.origin}</div>
+          <div style="font-size:11px;color:#7c766d;margin-top:4px;line-height:1.4">${b.bio}</div>
         </button>
       `
     ).join('');
@@ -1652,12 +1684,12 @@ class OnionWalkV2 {
 
     this.el.travelerGrid.innerHTML = TRAVELERS.map(
       (t) => `
-        <button class="dark-card-btn ${t.id === this.state.selectedTravelerId ? 'active' : ''}" data-trav="${t.id}">
+        <button class="cream-card-btn ${t.id === this.state.selectedTravelerId ? 'active' : ''}" data-trav="${t.id}">
           <div style="display:flex;align-items:center;gap:8px">
-            <div style="width:32px;height:32px;border-radius:50%;overflow:hidden;background:${t.gradient}">${renderTravelerSvg(t)}</div>
-            <div>
+            <div style="width:32px;height:32px;border-radius:50%;overflow:hidden;flex-shrink:0;background:${t.gradient}">${renderTravelerSvg(t)}</div>
+            <div style="min-width:0">
               <div style="font-size:13px;font-weight:700">${t.name}</div>
-              <div style="font-size:10.5px;color:#c4b5fd">${t.role}</div>
+              <div style="font-size:10.5px;font-weight:600;color:#c93d32">${t.role}</div>
             </div>
           </div>
         </button>
@@ -1761,6 +1793,51 @@ class OnionWalkV2 {
 
   /* ---------------- Traveler's Journal "ONION WALK LOG" (zh_05) ---------------- */
 
+  _computeDayStreak() {
+    const daySet = new Set(this.state.postcards.map((p) => p.dateKey));
+    if (daySet.size === 0) return 0;
+
+    const toKey = (d) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+    const cursor = new Date();
+    cursor.setHours(12, 0, 0, 0);
+    if (!daySet.has(toKey(cursor))) {
+      cursor.setDate(cursor.getDate() - 1);
+      if (!daySet.has(toKey(cursor))) return 0;
+    }
+
+    let streak = 0;
+    while (daySet.has(toKey(cursor))) {
+      streak++;
+      cursor.setDate(cursor.getDate() - 1);
+    }
+    return streak;
+  }
+
+  _formatMinsZh(m) {
+    return m >= 60 ? `${Math.floor(m / 60)} 小时 ${m % 60} 分` : `${m} 分钟`;
+  }
+
+  _getCollectorAndRank() {
+    let col = COLLECTOR_TIERS[0];
+    for (const t of COLLECTOR_TIERS) if (this.state.totalEnergy >= t.minEnergy) col = t;
+    const nextCol = COLLECTOR_TIERS[COLLECTOR_TIERS.indexOf(col) + 1];
+    const colPct = nextCol
+      ? Math.min(100, Math.round(((this.state.totalEnergy - col.minEnergy) / (nextCol.minEnergy - col.minEnergy)) * 100))
+      : 100;
+
+    const mins = Math.floor(this.state.totalFocusSec / 60);
+    let rank = STAR_RANKS[0];
+    for (const r of STAR_RANKS) if (mins >= r.minMinutes) rank = r;
+    const nextRank = STAR_RANKS[STAR_RANKS.indexOf(rank) + 1];
+    const rankPct = nextRank
+      ? Math.min(100, Math.round(((mins - rank.minMinutes) / (nextRank.minMinutes - rank.minMinutes)) * 100))
+      : 100;
+
+    return { col, nextCol, colPct, rank, nextRank, rankPct, mins };
+  }
+
   switchJournalTab(tab) {
     document.querySelectorAll('[data-jtab]').forEach((b) => b.classList.toggle('active', b.dataset.jtab === tab));
     document.getElementById('jPaneLog').classList.toggle('active', tab === 'log');
@@ -1769,6 +1846,11 @@ class OnionWalkV2 {
   }
 
   _renderJournalModal() {
+    const { col, rank } = this._getCollectorAndRank();
+    this.el.journalOnionRibbon.innerHTML = `
+      <span>⚡ ${this.state.totalEnergy} 葱能 · 🔋 Lv.${col.level} ${col.shortName} · ⭐ ${rank.name}</span>
+      <span style="color:#c93d32">查看详情 ›</span>
+    `;
     this._renderJournalCalendar();
     this._renderJournalStats();
     this._renderRankPane();
@@ -1797,10 +1879,12 @@ class OnionWalkV2 {
   }
 
   _renderJournalCalendar() {
-    this.el.calMonthTitle.textContent = `${this.calendarMonth + 1} 月`;
+    const now = new Date();
+    const yearPrefix = this.calendarYear !== now.getFullYear() ? `${this.calendarYear} 年 ` : '';
+    this.el.calMonthTitle.textContent = `${yearPrefix}${this.calendarMonth + 1} 月`;
+
     const first = new Date(this.calendarYear, this.calendarMonth, 1).getDay();
     const totalDays = new Date(this.calendarYear, this.calendarMonth + 1, 0).getDate();
-    const now = new Date();
     const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
     const dayMap = {};
@@ -1808,9 +1892,8 @@ class OnionWalkV2 {
       if (!dayMap[pc.dateKey]) dayMap[pc.dateKey] = pc;
     });
 
-    // Calculate consecutive streak
-    const uniqueDays = [...new Set(this.state.postcards.map((p) => p.dateKey))].sort().reverse();
-    this.el.journalStreakBadge.textContent = `🔥 连续 ${uniqueDays.length} 天`;
+    const streak = this._computeDayStreak();
+    this.el.journalStreakBadge.innerHTML = `${renderFloralSealSvg(true)}<span>连续 ${streak} 天</span>`;
 
     let html = ['日', '一', '二', '三', '四', '五', '六'].map((d) => `<div class="j-cal-head">${d}</div>`).join('');
     for (let i = 0; i < first; i++) html += `<div></div>`;
@@ -1845,12 +1928,10 @@ class OnionWalkV2 {
     const monthPrefix = `${this.calendarYear}-${String(this.calendarMonth + 1).padStart(2, '0')}`;
     const list = this.state.postcards.filter((p) => p.dateKey.startsWith(monthPrefix));
     const totalMins = list.reduce((a, p) => a + p.durationMins, 0);
-    const hrs = Math.floor(totalMins / 60);
-    const remM = totalMins % 60;
     const daysSet = new Set(list.map((p) => p.dateKey));
 
     this.el.journalStatsHeader.innerHTML = `
-      <div><div class="j-kpi-val">${hrs > 0 ? `${hrs} 小时 ${remM} 分` : `${remM} 分钟`}</div><div class="j-kpi-lbl">本月</div></div>
+      <div><div class="j-kpi-val">${this._formatMinsZh(totalMins)}</div><div class="j-kpi-lbl">本月</div></div>
       <div><div class="j-kpi-val">${list.length}</div><div class="j-kpi-lbl">专注次数</div></div>
       <div><div class="j-kpi-val">${daysSet.size} 天</div><div class="j-kpi-lbl">专注天数</div></div>
     `;
@@ -1878,9 +1959,10 @@ class OnionWalkV2 {
       .map(
         ([cat, v]) => `
         <div class="cat-stat-row">
-          <span class="cat-bar-dot" style="background:${this.getCategoryColor(cat)}"></span>
-          <span><strong>${cat}</strong> ${v.mins} 分钟</span>
-          <span style="color:#6e6a73">${v.count} 次 · ${v.days.size} 天</span>
+          <span class="cat-name-cell"><span class="cat-bar-dot" style="background:${this.getCategoryColor(cat)}"></span>${cat}</span>
+          <span>${this._formatMinsZh(v.mins)}</span>
+          <span>${v.count} 次</span>
+          <span>${v.days.size} 天</span>
         </div>
       `
       )
@@ -1888,19 +1970,25 @@ class OnionWalkV2 {
 
     this.el.journalHistoryList.innerHTML = list.length
       ? list
-          .map(
-            (p) => `
+          .map((p) => {
+            const hasCustomGoal = p.goal && p.goal !== `${p.continentName}漫步`;
+            const parts = (p.dateKey || '').split('-');
+            const mm = Number(parts[1]) || this.calendarMonth + 1;
+            const dd = Number(parts[2]) || 1;
+            const thumb = this._getStampThumbDataUrl(p);
+            return `
             <button class="j-hist-item" data-hist-id="${p.id}">
-              <div>
-                <div style="font-size:13.5px;font-weight:800">${p.stopIcon} ${p.stopName}</div>
-                <div style="font-size:11.5px;color:#6e6a73">${p.category} · ${p.continentName} · ${p.dateDot}</div>
+              <div class="j-hist-stamp-box"><img class="j-hist-stamp" src="${thumb}" alt="" /></div>
+              <div style="min-width:0">
+                <div class="j-hist-title">${hasCustomGoal ? p.goal : p.stopName}</div>
+                <div class="j-hist-sub">${p.category} · ${p.continentName} · ${p.stopName} · ${mm}月${dd}日 · ⚡+${p.energyEarned || 0}</div>
               </div>
-              <strong style="font-size:13px">${p.durationMins} 分钟</strong>
+              <strong class="j-hist-dur">${p.durationMins} 分钟</strong>
             </button>
-          `
-          )
+          `;
+          })
           .join('')
-      : `<div style="font-size:12.5px;color:#6e6a73">本月还没有漫步记录，点击首页「规划路线 · 开始专注」出发吧！</div>`;
+      : `<div style="font-size:12.5px;color:#7c766d">本月还没有漫步记录，点击首页「规划路线 · 开始专注」出发吧！</div>`;
 
     this.el.journalHistoryList.querySelectorAll('[data-hist-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1911,43 +1999,97 @@ class OnionWalkV2 {
   }
 
   _renderRankPane() {
-    let col = COLLECTOR_TIERS[0];
-    for (const t of COLLECTOR_TIERS) if (this.state.totalEnergy >= t.minEnergy) col = t;
-    const nextCol = COLLECTOR_TIERS[COLLECTOR_TIERS.indexOf(col) + 1];
-    const colPct = nextCol ? Math.min(100, Math.round(((this.state.totalEnergy - col.minEnergy) / (nextCol.minEnergy - col.minEnergy)) * 100)) : 100;
+    const { col, nextCol, colPct, rank, nextRank, rankPct, mins } = this._getCollectorAndRank();
 
-    const mins = Math.floor(this.state.totalFocusSec / 60);
-    let rank = STAR_RANKS[0];
-    for (const r of STAR_RANKS) if (mins >= r.minMinutes) rank = r;
-    const nextRank = STAR_RANKS[STAR_RANKS.indexOf(rank) + 1];
-    const rankPct = nextRank ? Math.min(100, Math.round(((mins - rank.minMinutes) / (nextRank.minMinutes - rank.minMinutes)) * 100)) : 100;
+    const colBadges = COLLECTOR_TIERS.map((t) => {
+      const isCur = t.level === col.level;
+      const isUnlocked = this.state.totalEnergy >= t.minEnergy;
+      const cls = isCur ? 'is-current' : isUnlocked ? 'is-unlocked' : 'is-locked';
+      return `
+        <div class="tier-badge-item ${cls}">
+          <div class="tier-badge-top">
+            <span class="tier-lv-pill">Lv.${t.level}</span>
+            <span style="font-size:11px;font-weight:700;color:${isCur ? '#c93d32' : isUnlocked ? '#2d7a64' : '#7c766d'}">${isCur ? '当前' : isUnlocked ? '已达成' : '未解锁'}</span>
+          </div>
+          <div class="tier-badge-name">${t.shortName}</div>
+          <div class="tier-badge-req">≥ ${t.minEnergy} 葱能</div>
+        </div>
+      `;
+    }).join('');
+
+    const rankBadges = STAR_RANKS.map((r) => {
+      const isCur = r.id === rank.id;
+      const isUnlocked = mins >= r.minMinutes;
+      const cls = isCur ? 'is-current' : isUnlocked ? 'is-unlocked' : 'is-locked';
+      return `
+        <div class="tier-badge-item ${cls}">
+          <div class="tier-badge-top">
+            <span class="tier-lv-pill">${r.name}</span>
+            <span style="font-size:11px;font-weight:700;color:${isCur ? '#c93d32' : isUnlocked ? '#2d7a64' : '#7c766d'}">${isCur ? '当前' : isUnlocked ? '已达成' : '未解锁'}</span>
+          </div>
+          <div class="tier-badge-name">${r.subtitle}</div>
+          <div class="tier-badge-req">≥ ${r.minMinutes} 分钟</div>
+        </div>
+      `;
+    }).join('');
 
     this.el.rankContent.innerHTML = `
       <div class="cream-prog-box">
         <div style="font-size:14.5px;font-weight:800">🔋 ${col.name}</div>
-        <div style="font-size:12px;color:#6e6a73;margin-top:3px">${col.desc}（当前 ${this.state.totalEnergy} 葱能${nextCol ? `，距下一阶还需 ${nextCol.minEnergy - this.state.totalEnergy}` : ''}）</div>
+        <div style="font-size:12px;color:#7c766d;margin-top:3px">${col.desc}（当前 ${this.state.totalEnergy} 葱能${nextCol ? `，距下一阶还需 ${nextCol.minEnergy - this.state.totalEnergy}` : '，已达最高阶'}）</div>
         <div class="cream-bar"><div class="cream-bar-fill" style="width:${colPct}%"></div></div>
+        <div class="tier-badge-grid">${colBadges}</div>
       </div>
       <div class="cream-prog-box">
         <div style="font-size:14.5px;font-weight:800">⭐ 星阶工会：${rank.name}（${rank.subtitle}）</div>
-        <div style="font-size:12px;color:#6e6a73;margin-top:3px">${rank.message}</div>
+        <div style="font-size:12px;color:#7c766d;margin-top:3px">${rank.message}${nextRank ? `（已专注 ${mins} 分钟，距「${nextRank.name}」还需 ${nextRank.minMinutes - mins} 分钟）` : `（已专注 ${mins} 分钟，已达最高星阶）`}</div>
         <div class="cream-bar"><div class="cream-bar-fill" style="width:${rankPct}%"></div></div>
+        <div class="tier-badge-grid">${rankBadges}</div>
       </div>
     `;
   }
 
   _renderCodexPane() {
-    this.el.codexProgress.textContent = `已解锁名师与物种奇遇：${this.state.unlockedEncounters.length} / ${ENCOUNTERS.length}`;
-    this.el.codexCards.innerHTML = ENCOUNTERS.map((e) => {
-      const ok = this.state.unlockedEncounters.includes(e.id);
-      return `
+    const filters = [
+      { id: 'all', label: '全部' },
+      ...CONTINENTS.map((c) => ({ id: c.id, label: c.name.replace('大陆', '') })),
+      { id: 'any', label: '跨大陆彩蛋' },
+    ];
+
+    this.el.codexFilterBar.innerHTML = filters
+      .map(
+        (f) =>
+          `<button class="select-chip ${f.id === this.codexFilter ? 'active' : ''}" data-cfilter="${f.id}" type="button">${f.label}</button>`
+      )
+      .join('');
+
+    this.el.codexFilterBar.querySelectorAll('[data-cfilter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.codexFilter = btn.dataset.cfilter;
+        this._renderCodexPane();
+      });
+    });
+
+    const filtered =
+      this.codexFilter === 'all'
+        ? ENCOUNTERS
+        : ENCOUNTERS.filter((e) => e.continent === this.codexFilter);
+
+    this.el.codexProgress.textContent = `已解锁名师与物种奇遇：${this.state.unlockedEncounters.length} / ${ENCOUNTERS.length}（当前筛选 ${filtered.length} 项）`;
+
+    this.el.codexCards.innerHTML = filtered
+      .map((e) => {
+        const ok = this.state.unlockedEncounters.includes(e.id);
+        return `
         <div class="j-codex-card ${ok ? '' : 'locked'}">
-          <div style="font-size:13.5px;font-weight:800">${ok ? e.icon : '❓'} ${ok ? e.title : '待街头偶遇'}</div>
-          <div style="font-size:11px;color:#c93d32;margin:2px 0">${e.hint}</div>
-          <div style="font-size:11.5px;color:#475569">${ok ? e.story : '可在微缩沙盘街角直接点击遇见的老师，或在对应时空条件完成专注解锁。'}</div>
+          <div style="font-size:13.5px;font-weight:800;color:#1f1d24">${ok ? e.icon : '❓'} ${ok ? e.title : '待街头偶遇'}</div>
+          <div style="font-size:11px;font-weight:700;color:#c93d32;margin:2px 0">${e.hint}</div>
+          <div style="font-size:11.5px;color:#4b443c;line-height:1.45">${ok ? e.story : '可在微缩沙盘街角直接点击遇见的老师，或在对应时空条件完成专注解锁。'}</div>
+          ${ok && e.quote ? `<div class="j-codex-quote">“${e.quote}”</div>` : ''}
         </div>
       `;
-    }).join('');
+      })
+      .join('');
   }
 }
 

@@ -246,23 +246,24 @@ function renderHatSvg(hatId) {
   }
 }
 
-function buildTravelerFigurineSvg({ traveler, hatId, coat }) {
+export function buildTravelerFigurineSvg({ traveler, hatId, coat, idSuffix = '' }) {
   const hair = traveler?.hair || '#5a3a22';
   const coatColor = coat?.color || '#7c6bff';
   const trimColor = coat?.trim || '#fde047';
   const hatSvg = renderHatSvg(hatId);
+  const shadowId = `figShadow${idSuffix}`;
 
   return `
     <svg viewBox="0 0 48 64" width="48" height="64" class="chibi-svg" aria-hidden="true">
       <defs>
-        <filter id="figShadow" x="-25%" y="-15%" width="150%" height="145%">
+        <filter id="${shadowId}" x="-25%" y="-15%" width="150%" height="145%">
           <feDropShadow dx="0" dy="2.5" stdDeviation="2.2" flood-color="#0f172a" flood-opacity="0.38"/>
         </filter>
       </defs>
       <!-- Ground soft shadow -->
       <ellipse cx="24" cy="59.5" rx="11.5" ry="4.2" fill="rgba(15, 23, 42, 0.34)"/>
 
-      <g class="chibi-body-group" filter="url(#figShadow)">
+      <g class="chibi-body-group" filter="url(#${shadowId})">
         <!-- Explorer backpack (behind shoulder) -->
         <rect x="9.5" y="37" width="8.5" height="12.5" rx="3.2" fill="#8b5a2b" stroke="#5c3a1a" stroke-width="1.1"/>
         <path d="M10.5 41.5 H17.2" stroke="#f5deb3" stroke-width="1.2"/>
@@ -305,13 +306,14 @@ function buildTravelerFigurineSvg({ traveler, hatId, coat }) {
   `;
 }
 
-function buildBuddyFigurineSvg(buddyId) {
+export function buildBuddyFigurineSvg(buddyId, idSuffix = '') {
   switch (buddyId) {
-    case 'chen':
+    case 'chen': {
+      const orbId = `chenOrb${idSuffix}`;
       return `
         <svg viewBox="0 0 36 36" width="32" height="32" class="buddy-svg" aria-hidden="true">
           <defs>
-            <radialGradient id="chenOrb" cx="40%" cy="35%" r="60%">
+            <radialGradient id="${orbId}" cx="40%" cy="35%" r="60%">
               <stop offset="0%" stop-color="#ffffff"/>
               <stop offset="45%" stop-color="#fde047"/>
               <stop offset="100%" stop-color="#38bdf8"/>
@@ -319,12 +321,13 @@ function buildBuddyFigurineSvg(buddyId) {
           </defs>
           <ellipse cx="18" cy="32" rx="7" ry="2.2" fill="rgba(56,189,248,0.32)"/>
           <circle cx="18" cy="17" r="10.5" fill="rgba(125,211,252,0.28)"/>
-          <circle cx="18" cy="17" r="7.2" fill="url(#chenOrb)" stroke="#ffffff" stroke-width="1.4"/>
+          <circle cx="18" cy="17" r="7.2" fill="url(#${orbId})" stroke="#ffffff" stroke-width="1.4"/>
           <circle cx="15.8" cy="16.4" r="1.1" fill="#0f172a"/>
           <circle cx="20.2" cy="16.4" r="1.1" fill="#0f172a"/>
           <ellipse cx="18" cy="17" rx="12.5" ry="4.2" fill="none" stroke="#fde047" stroke-width="1.2" transform="rotate(-18 18 17)"/>
         </svg>
       `;
+    }
     case 'daidainiao':
       return `
         <svg viewBox="0 0 36 36" width="32" height="32" class="buddy-svg" aria-hidden="true">

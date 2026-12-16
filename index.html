@@ -156,15 +156,16 @@
     </div>
   </div>
 
-  <!-- Modal 2: Planet Sandtable Continent Switcher (Showcases Concept-4 2K Diorama Artworks!) -->
+  <!-- Modal 2: Planet Sandtable Continent Switcher (Museum-Cream Atlas) -->
   <div id="planetModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="洋葱星球大陆沙盘选择">
-    <div class="dark-panel planet-panel">
-      <div class="panel-head">
+    <div class="cream-card planet-atlas-card">
+      <div class="atlas-head">
         <div>
-          <h2>🌍 洋葱星球微缩沙盘 · 漫步大陆选择</h2>
-          <p class="panel-sub">切换大陆即刻加载对应 2K 微缩沙盘街景与空间声景 · 点击沙盘或下方卡片登岛</p>
+          <h2>🌍 洋葱星球微缩沙盘 · 漫步大陆图集</h2>
+          <p class="atlas-sub">切换大陆即刻加载对应 2K 微缩沙盘街景与空间声景 · 点击沙盘或下方卡片登岛</p>
         </div>
-        <button class="panel-close" data-close="planetModal">×</button>
+        <span id="planetProgressPill" class="atlas-pill">⚡ 0 葱能 · 累计专注 0 分钟</span>
+        <button class="cream-close" data-close="planetModal" aria-label="关闭">×</button>
       </div>
       <div class="panel-scroll">
         <div class="planet-hero-wrap">
@@ -176,17 +177,19 @@
     </div>
   </div>
 
-  <!-- Modal 3: 3D Wardrobe & Roster (Hats + Coats + 10 Travelers + 5 Buddies) -->
-  <div id="wardrobeModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="旅人换装与伙伴选择">
-    <div class="dark-panel wide-panel">
-      <div class="panel-head">
+  <!-- Modal 3: Non-Blocking Cream Wardrobe Drawer (Hats + Coats + 10 Travelers + 5 Buddies) -->
+  <div id="wardrobeModal" class="modal-backdrop drawer-backdrop hidden" role="dialog" aria-modal="true" aria-label="旅人换装与伙伴选择">
+    <div class="cream-card cream-drawer wardrobe-drawer">
+      <div class="drawer-head">
         <div>
-          <h2>👔 小旅人装扮与洋葱学园伙伴</h2>
-          <p class="panel-sub">换上的手绘帽子、风衣配色与随行萌宠会实时呈现在微缩沙盘世界中</p>
+          <h2>👔 旅人装扮与随行伙伴</h2>
+          <p class="drawer-sub">实时预览，同步到身后的微缩沙盘</p>
         </div>
-        <button class="panel-close" data-close="wardrobeModal">×</button>
+        <button class="cream-close" data-close="wardrobeModal" aria-label="关闭">×</button>
       </div>
-      <div class="panel-scroll">
+      <div class="drawer-scroll">
+        <div id="wardrobePreviewStage" class="wardrobe-stage-card"></div>
+
         <h3 class="sub-head">👒 帽子装扮（6 款微缩手绘）</h3>
         <div id="hatGrid" class="chip-grid"></div>
 
@@ -202,17 +205,17 @@
     </div>
   </div>
 
-  <!-- Modal 4: 24-Hour Time, 4 Seasons, Weather & 6-Track Spatial Soundscape -->
-  <div id="atmosphereModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="时空光影与6轨空间声景">
-    <div class="dark-panel medium-panel">
-      <div class="panel-head">
+  <!-- Modal 4: Non-Blocking Cream Atmosphere & 6-Track Spatial Soundscape Drawer -->
+  <div id="atmosphereModal" class="modal-backdrop drawer-backdrop hidden" role="dialog" aria-modal="true" aria-label="时空光影与6轨空间声景">
+    <div class="cream-card cream-drawer atmos-drawer">
+      <div class="drawer-head">
         <div>
-          <h2>🌦️ 24 小时时空光影 · 四季 · 6 轨声景</h2>
-          <p class="panel-sub">拨动时间查看夜景暖光窗灯；走到水边水声渐近，下起雨来林间鸟鸣自动收声</p>
+          <h2>🌦️ 时空光影 · 四季 · 6 轨声景</h2>
+          <p class="drawer-sub">拨动滑块，直接看身后沙盘昼夜窗灯与雨雪极光</p>
         </div>
-        <button class="panel-close" data-close="atmosphereModal">×</button>
+        <button class="cream-close" data-close="atmosphereModal" aria-label="关闭">×</button>
       </div>
-      <div class="panel-scroll">
+      <div class="drawer-scroll">
         <div class="ctrl-block">
           <div class="ctrl-row-top">
             <span class="ctrl-label">🕒 24 小时时间滑块</span>
@@ -347,8 +350,10 @@
 
       <div class="journal-top-bar">
         <span class="journal-kicker">ONION WALK LOG</span>
-        <span id="journalStreakBadge" class="streak-badge">🔥 连续 0 天</span>
+        <span id="journalStreakBadge" class="streak-badge">连续 0 天</span>
       </div>
+
+      <button id="journalOnionRibbon" class="journal-onion-ribbon" type="button" title="查看葱能收集器与星阶工会进度"></button>
 
       <div class="journal-tabs">
         <button class="j-tab active" data-jtab="log">📅 印章月历</button>
@@ -360,23 +365,33 @@
         <!-- Pane 1: Stamp Calendar + Multi-Color Stacked Bar + Details (zh_05) -->
         <div id="jPaneLog" class="j-pane active">
           <div class="cal-month-bar">
-            <button id="btnPrevMonth" class="cal-nav-btn">‹</button>
             <h3 id="calMonthTitle">12 月</h3>
-            <button id="btnNextMonth" class="cal-nav-btn">›</button>
+            <div class="cal-nav-group">
+              <button id="btnPrevMonth" class="cal-nav-btn" aria-label="上个月">‹</button>
+              <button id="btnNextMonth" class="cal-nav-btn" aria-label="下个月">›</button>
+            </div>
           </div>
 
           <div id="journalCalendar" class="journal-calendar"></div>
 
-          <div class="journal-divider"></div>
+          <div class="ticket-divider" aria-hidden="true">
+            <span class="ticket-notch-l"></span>
+            <span class="ticket-perf-line"></span>
+            <span class="ticket-notch-r"></span>
+          </div>
 
           <div class="journal-section-title">专注统计</div>
           <div id="journalStatsHeader" class="journal-stats-kpis"></div>
           <div id="journalStackedBar" class="stacked-bar"></div>
           <div id="journalCatRows" class="cat-stat-rows"></div>
 
-          <div class="journal-divider"></div>
+          <div class="ticket-divider" aria-hidden="true">
+            <span class="ticket-notch-l"></span>
+            <span class="ticket-perf-line"></span>
+            <span class="ticket-notch-r"></span>
+          </div>
 
-          <div class="journal-section-title">专注详情（点击任意条目重温明信片）</div>
+          <div class="journal-section-title">专注详情</div>
           <div id="journalHistoryList" class="journal-history-list"></div>
         </div>
 
@@ -387,6 +402,7 @@
 
         <!-- Pane 3: Worldview Codex -->
         <div id="jPaneCodex" class="j-pane">
+          <div id="codexFilterBar" class="codex-filter-bar"></div>
           <div id="codexProgress" class="codex-progress-line"></div>
           <div id="codexCards" class="journal-codex-grid"></div>
         </div>
