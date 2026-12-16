@@ -29,17 +29,26 @@ function calcPlannedKm(seconds, isDemo15s = false) {
   return Number(((seconds / 60) * 0.11).toFixed(2));
 }
 
-const RULER_STEPS = [
-  { label: '∞', seconds: 0, isFree: true },
-  { label: '⚡15s', seconds: 15, isDemo: true },
-  { label: '5分', seconds: 300 },
-  { label: '15', seconds: 900 },
-  { label: '25', seconds: 1500 },
-  { label: '30', seconds: 1800 },
-  { label: '45', seconds: 2700 },
-  { label: '60', seconds: 3600 },
-  { label: '90', seconds: 5400 },
-];
+const DEFAULT_CATEGORIES = ['学习', '工作', '阅读', '数学理科', '写作业'];
+const CUSTOM_CAT_SWATCHES = ['#c43b33', '#d99b26', '#2d7a64', '#2e5c9a', '#6f62ff', '#db2777'];
+
+// Continuous physical ruler snap slots: ∞ (Free), ⚡15s (Quick Test), and every 5 min from 5..120
+const RULER_SLOTS = (() => {
+  const slots = [
+    { seconds: 0, major: true, label: '∞', sub: '不限', isFree: true },
+    { seconds: 15, major: true, label: '⚡', sub: '', isDemo: true },
+  ];
+  const majorMins = new Set([15, 30, 45, 60, 90, 120]);
+  for (let m = 5; m <= 120; m += 5) {
+    slots.push({
+      seconds: m * 60,
+      major: majorMins.has(m),
+      label: majorMins.has(m) ? String(m) : '',
+      sub: '',
+    });
+  }
+  return slots;
+})();
 
 const DEFAULT_STATE = {
   activeContinentId: 'fanyi',
@@ -50,6 +59,7 @@ const DEFAULT_STATE = {
   selectedCoatId: 'violet',
   plannedSeconds: 1500, // 0 = Free Walk
   selectedCategory: '学习',
+  customCategories: [], // [{ name, color }]
   goalText: '',
   focusGuard: false,
   followRealTime: true,
@@ -126,6 +136,9 @@ class OnionWalkV2 {
     this.calendarMonth = new Date().getMonth();
     this.pendingPostcard = null;
     this.stampThumbCache = {};
+    this._plannerHitStops = [];
+    this._customCatColor = CUSTOM_CAT_SWATCHES[0];
+    this._rulerDragging = false;
 
     this._cacheDom();
     this._init3DWorld();
@@ -189,13 +202,22 @@ class OnionWalkV2 {
 
       // Planner
       plannerModal: document.getElementById('plannerModal'),
+      btnPlannerContinents: document.getElementById('btnPlannerContinents'),
       plannerMapCanvas: document.getElementById('plannerMapCanvas'),
       plannerDurationNum: document.getElementById('plannerDurationNum'),
       plannerDurationUnit: document.getElementById('plannerDurationUnit'),
       plannerRouteSummary: document.getElementById('plannerRouteSummary'),
+      rulerSliderWrap: document.getElementById('rulerSliderWrap'),
+      rulerRangeLine: document.getElementById('rulerRangeLine'),
+      rulerNeedle: document.getElementById('rulerNeedle'),
       rulerTrack: document.getElementById('rulerTrack'),
       plannerCatSelect: document.getElementById('plannerCatSelect'),
       plannerGoalInput: document.getElementById('plannerGoalInput'),
+      customCatCreator: document.getElementById('customCatCreator'),
+      customCatNameInput: document.getElementById('customCatNameInput'),
+      customCatColors: document.getElementById('customCatColors'),
+      btnSaveCustomCat: document.getElementById('btnSaveCustomCat'),
+      btnCancelCustomCat: document.getElementById('btnCancelCustomCat'),
       btnFocusGuard: document.getElementById('btnFocusGuard'),
       guardStatusText: document.getElementById('guardStatusText'),
       btnStartPlanned: document.getElementById('btnStartPlanned'),
@@ -372,11 +394,107 @@ class OnionWalkV2 {
       });
     });
 
-    // Planner inputs
+    // Planner inputs, continent menu shortcut, map click-to-pick-start, draggable ruler & custom categories
+    this.el.btnPlannerContinents.addEventListener('click', () => {
+      this.closeModal('plannerModal');
+      this._renderPlanetModal();
+      this.openModal('planetModal');
+    });
+
+    this.el.plannerMapCanvas.addEventListener('click', (e) => {
+      if (!this._plannerHitStops.length) return;
+      const rect = this.el.plannerMapCanvas.getBoundingClientRect();
+      const cx = e.clientX - rect.left;
+      const cy = e.clientY - rect.top;
+      let hit = null;
+      let bestD = 26;
+      for (const s of this._plannerHitStops) {
+        const d = Math.hypot(cx - s.x, cy - s.y);
+        if (d < bestD) {
+          bestD = d;
+          hit = s;
+        }
+      }
+      if (!hit) return;
+      const c = this.getActiveContinent();
+      const arcTs = this.world.getStopArcTs();
+      const newT = arcTs.length === c.stops.length ? arcTs[hit.idx] : hit.idx / c.stops.length;
+      this.state.continentProgress[c.id] = newT;
+      this.world.setTravelerProgress(newT, newT, false);
+      this.world.snapCameraToTraveler();
+      this.saveState();
+      this._renderPlannerModal();
+      this.showToast(`📍 已将起点切换至：${hit.stop.name}`);
+    });
+
+    const scrubRulerFromClientX = (clientX) => {
+      const rect = this.el.rulerTrack.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const slotIdx = Math.round(ratio * (RULER_SLOTS.length - 1));
+      const targetSec = RULER_SLOTS[slotIdx].seconds;
+      if (targetSec !== this.state.plannedSeconds) {
+        this.state.plannedSeconds = targetSec;
+        this.sound.playTickClick();
+        this.saveState();
+        this._updatePlannerRouteView();
+        this._renderHeader();
+      }
+    };
+
+    this.el.rulerSliderWrap.addEventListener('pointerdown', (e) => {
+      this._rulerDragging = true;
+      this.el.rulerSliderWrap.setPointerCapture?.(e.pointerId);
+      scrubRulerFromClientX(e.clientX);
+    });
+    this.el.rulerSliderWrap.addEventListener('pointermove', (e) => {
+      if (!this._rulerDragging) return;
+      scrubRulerFromClientX(e.clientX);
+    });
+    const endRulerDrag = () => {
+      this._rulerDragging = false;
+    };
+    this.el.rulerSliderWrap.addEventListener('pointerup', endRulerDrag);
+    this.el.rulerSliderWrap.addEventListener('pointercancel', endRulerDrag);
+    this.el.rulerSliderWrap.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        const curIdx = this._getCurrentRulerSlotIdx();
+        const nextIdx = Math.max(0, Math.min(RULER_SLOTS.length - 1, curIdx + (e.deltaY > 0 || e.deltaX > 0 ? 1 : -1)));
+        if (nextIdx !== curIdx) {
+          this.state.plannedSeconds = RULER_SLOTS[nextIdx].seconds;
+          this.sound.playTickClick();
+          this.saveState();
+          this._updatePlannerRouteView();
+          this._renderHeader();
+        }
+      },
+      { passive: false }
+    );
+
     this.el.plannerCatSelect.addEventListener('change', (e) => {
+      if (e.target.value === '__add_custom__') {
+        this.el.customCatCreator.classList.remove('hidden');
+        this.el.customCatNameInput.value = '';
+        this._renderCustomCatColors();
+        this.el.customCatNameInput.focus();
+        // Keep previous selection displayed until user confirms
+        this.el.plannerCatSelect.value = this.state.selectedCategory;
+        return;
+      }
       this.state.selectedCategory = e.target.value;
       this.saveState();
     });
+
+    this.el.btnSaveCustomCat.addEventListener('click', () => this._saveCustomCategory());
+    this.el.customCatNameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') this._saveCustomCategory();
+    });
+    this.el.btnCancelCustomCat.addEventListener('click', () => {
+      this.el.customCatCreator.classList.add('hidden');
+    });
+
     this.el.plannerGoalInput.addEventListener('input', (e) => {
       this.state.goalText = e.target.value;
       this.saveState();
@@ -512,6 +630,12 @@ class OnionWalkV2 {
 
   getBuddy() {
     return BUDDIES.find((b) => b.id === this.state.selectedBuddyId) || BUDDIES[0];
+  }
+
+  getCategoryColor(cat) {
+    if (CATEGORY_COLORS[cat]) return CATEGORY_COLORS[cat];
+    const custom = (this.state.customCategories || []).find((x) => x.name === cat);
+    return custom ? custom.color : '#6f62ff';
   }
 
   isContinentUnlocked(c) {
@@ -857,26 +981,103 @@ class OnionWalkV2 {
     }, 50);
   }
 
-  /* ---------------- Pre-Walk Route Planner (zh_04) ---------------- */
+  /* ---------------- Pre-Walk Route Planner (zh_04 1:1) ---------------- */
+
+  _getCurrentRulerSlotIdx() {
+    const exact = RULER_SLOTS.findIndex((s) => s.seconds === this.state.plannedSeconds);
+    if (exact >= 0) return exact;
+    // Nearest 5-minute slot fallback
+    let best = 0;
+    let bestDiff = Infinity;
+    RULER_SLOTS.forEach((s, i) => {
+      const d = Math.abs(s.seconds - this.state.plannedSeconds);
+      if (d < bestDiff) {
+        bestDiff = d;
+        best = i;
+      }
+    });
+    return best;
+  }
+
+  _renderPlannerCategories() {
+    const customs = this.state.customCategories || [];
+    const allNames = [...DEFAULT_CATEGORIES, ...customs.map((c) => c.name)];
+    if (!allNames.includes(this.state.selectedCategory)) {
+      this.state.selectedCategory = DEFAULT_CATEGORIES[0];
+    }
+    this.el.plannerCatSelect.innerHTML =
+      allNames.map((name) => `<option value="${name}">${name}</option>`).join('') +
+      `<option value="__add_custom__">＋ 自定义分类…</option>`;
+    this.el.plannerCatSelect.value = this.state.selectedCategory;
+  }
+
+  _renderCustomCatColors() {
+    this.el.customCatColors.innerHTML = CUSTOM_CAT_SWATCHES.map(
+      (col) =>
+        `<button type="button" class="cat-color-dot ${col === this._customCatColor ? 'active' : ''}" data-cat-col="${col}" style="background:${col}" aria-label="选择颜色"></button>`
+    ).join('');
+    this.el.customCatColors.querySelectorAll('[data-cat-col]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this._customCatColor = btn.dataset.catCol;
+        this._renderCustomCatColors();
+      });
+    });
+  }
+
+  _saveCustomCategory() {
+    const name = this.el.customCatNameInput.value.trim();
+    if (!name) {
+      this.showToast('请输入自定义分类名称');
+      return;
+    }
+    const customs = this.state.customCategories || [];
+    const exists = DEFAULT_CATEGORIES.includes(name) || customs.some((c) => c.name === name);
+    if (!exists) {
+      customs.push({ name, color: this._customCatColor });
+      this.state.customCategories = customs;
+    }
+    this.state.selectedCategory = name;
+    this.saveState();
+    this.el.customCatCreator.classList.add('hidden');
+    this._renderPlannerCategories();
+    this.showToast(`✨ 已添加分类「${name}」`);
+  }
 
   _renderPlannerModal() {
-    this.el.plannerCatSelect.value = this.state.selectedCategory;
+    this._renderPlannerCategories();
+    this.el.customCatCreator.classList.add('hidden');
     this.el.plannerGoalInput.value = this.state.goalText || '';
     this._renderPlannerGuard();
 
-    // Render ruler ticks
-    this.el.rulerTrack.innerHTML = '';
-    RULER_STEPS.forEach((st) => {
-      const btn = document.createElement('button');
-      btn.className = `ruler-tick ${st.seconds === this.state.plannedSeconds ? 'active' : ''}`;
-      btn.dataset.seconds = String(st.seconds);
-      btn.innerHTML = `<span class="ruler-tick-bar"></span><span>${st.label}</span>`;
-      btn.addEventListener('click', () => {
-        this.state.plannedSeconds = st.seconds;
-        this.saveState();
-        this._renderPlannerModal();
+    // Build continuous ruler tick marks once if empty (absolute % positions matching #rulerNeedle 1:1)
+    if (!this.el.rulerTrack.children.length) {
+      this.el.rulerTrack.innerHTML = '';
+      RULER_SLOTS.forEach((st, idx) => {
+        const slot = document.createElement('div');
+        slot.className = `ruler-slot ${st.major ? 'major' : ''}`;
+        slot.style.left = `${((idx / (RULER_SLOTS.length - 1)) * 100).toFixed(4)}%`;
+        slot.dataset.slotIdx = String(idx);
+        slot.dataset.seconds = String(st.seconds);
+        slot.innerHTML = `
+          <span class="ruler-slot-bar"></span>
+          ${st.label ? `<span class="ruler-slot-lbl">${st.label}</span>` : ''}
+          ${st.sub ? `<span class="ruler-slot-sub">${st.sub}</span>` : ''}
+        `;
+        this.el.rulerTrack.appendChild(slot);
       });
-      this.el.rulerTrack.appendChild(btn);
+    }
+
+    this._updatePlannerRouteView();
+  }
+
+  _updatePlannerRouteView() {
+    const slotIdx = this._getCurrentRulerSlotIdx();
+    const pct = (slotIdx / (RULER_SLOTS.length - 1)) * 100;
+    this.el.rulerRangeLine.style.width = `${pct.toFixed(2)}%`;
+    this.el.rulerNeedle.style.left = `${pct.toFixed(2)}%`;
+
+    Array.from(this.el.rulerTrack.children).forEach((el, idx) => {
+      el.classList.toggle('active', idx === slotIdx);
     });
 
     const c = this.getActiveContinent();
@@ -885,7 +1086,7 @@ class OnionWalkV2 {
     const isDemo = this.state.plannedSeconds === 15;
     const estMins = isFree ? 30 : isDemo ? 15 : Math.round(this.state.plannedSeconds / 60);
     const estKm = isFree ? 3.3 : calcPlannedKm(this.state.plannedSeconds, isDemo);
-    const endT = startT + estKm / c.loopKm;
+    const endT = startT + Math.min(0.98, estKm / c.loopKm);
 
     if (isFree) {
       this.el.plannerDurationNum.textContent = '不限';
@@ -904,13 +1105,17 @@ class OnionWalkV2 {
     this._renderStopTimeline();
 
     requestAnimationFrame(() => {
-      drawCartographicMap(this.el.plannerMapCanvas, c, startT, endT, { compact: false });
+      const res = drawCartographicMap(this.el.plannerMapCanvas, c, startT, endT, {
+        compact: false,
+        stopArcTs: this.world.getStopArcTs(),
+      });
+      this._plannerHitStops = res?.stopScreenPts || [];
     });
   }
 
   _renderPlannerGuard() {
     this.el.btnFocusGuard.classList.toggle('active', this.state.focusGuard);
-    this.el.guardStatusText.textContent = this.state.focusGuard ? '专注守护 · 开' : '专注守护 · 关';
+    this.el.guardStatusText.textContent = this.state.focusGuard ? '已开启守护' : '专注守护 · 关';
   }
 
   /* ---------------- Focus Timer Engine ---------------- */
@@ -1137,7 +1342,10 @@ class OnionWalkV2 {
     this.el.pcEncQuote.textContent = `“${enc.quote}”`;
 
     requestAnimationFrame(() => {
-      drawCartographicMap(this.el.postcardMapCanvas, c, pc.startT, pc.endT, { compact: false });
+      drawCartographicMap(this.el.postcardMapCanvas, c, pc.startT, pc.endT, {
+        compact: false,
+        stopArcTs: c.id === this.state.activeContinentId ? this.world.getStopArcTs() : undefined,
+      });
       drawStampCanvas(this.el.postcardStampCanvas, {
         shape: pc.stampShape,
         color: pc.stampColor,
@@ -1520,7 +1728,7 @@ class OnionWalkV2 {
       ? entries
           .map(([cat, v]) => {
             const pct = totalMins ? (v.mins / totalMins) * 100 : 0;
-            return `<div style="width:${pct}%;background:${CATEGORY_COLORS[cat] || '#6f62ff'}"></div>`;
+            return `<div style="width:${pct}%;background:${this.getCategoryColor(cat)}"></div>`;
           })
           .join('')
       : `<div style="width:100%;background:#e7dfd0"></div>`;
@@ -1529,7 +1737,7 @@ class OnionWalkV2 {
       .map(
         ([cat, v]) => `
         <div class="cat-stat-row">
-          <span class="cat-bar-dot" style="background:${CATEGORY_COLORS[cat] || '#6f62ff'}"></span>
+          <span class="cat-bar-dot" style="background:${this.getCategoryColor(cat)}"></span>
           <span><strong>${cat}</strong> ${v.mins} 分钟</span>
           <span style="color:#6e6a73">${v.count} 次 · ${v.days.size} 天</span>
         </div>

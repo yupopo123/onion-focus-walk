@@ -101,39 +101,49 @@
   <!-- Very Bottom Edge: FocusWalk Signature Subway-Style Stop Timeline (zh_01 / zh_02) -->
   <footer id="stopTimeline" class="stop-timeline" aria-label="当前大陆站点进度"></footer>
 
-  <!-- Modal 1: Pre-Walk 2D Cartographic Route Planner + Ruler Slider (zh_04 style) -->
+  <!-- Modal 1: Pre-Walk 2D Cartographic Route Planner + Physical Ruler Slider (zh_04 1:1) -->
   <div id="plannerModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="专注路线规划">
     <div class="cream-card planner-card">
-      <button class="cream-close" data-close="plannerModal" aria-label="关闭">×</button>
       <div class="planner-map-box">
+        <button id="btnPlannerContinents" class="map-float-btn map-menu-btn" title="切换漫步大陆" aria-label="切换漫步大陆">≡</button>
+        <button class="map-float-btn map-close-btn" data-close="plannerModal" aria-label="关闭">×</button>
         <canvas id="plannerMapCanvas" class="planner-map-canvas"></canvas>
+        <div class="map-start-hint">点击地图站点可换起点</div>
       </div>
 
       <div class="planner-body">
         <div class="planner-summary-row">
-          <div>
+          <div class="planner-dur-wrap">
             <span id="plannerDurationNum" class="planner-min-num">25</span>
             <span id="plannerDurationUnit" class="planner-min-unit">分钟</span>
           </div>
-          <div id="plannerRouteSummary" class="planner-route-summary">霖泽能源塔 → 明浩湖，1.6 公里</div>
+          <div id="plannerRouteSummary" class="planner-route-summary">霖泽能源塔 → 明浩湖，2.8 公里</div>
         </div>
 
-        <!-- Horizontal Ruler Slider (zh_04 signature) -->
-        <div class="ruler-slider-wrap">
+        <!-- Continuous Draggable Physical Ruler Slider (zh_04 1:1, ∞ / ⚡15s / 5..120m) -->
+        <div class="ruler-slider-wrap" id="rulerSliderWrap">
+          <div class="ruler-range-rail">
+            <div class="ruler-range-line" id="rulerRangeLine"></div>
+            <div class="ruler-needle" id="rulerNeedle"></div>
+          </div>
           <div class="ruler-track" id="rulerTrack">
-            <!-- populated by JS with tick marks for ∞, 15s, 5, 15, 25, 30, 45, 60, 90 -->
+            <!-- populated by JS with continuous snap ticks for ∞, ⚡15s, 5..120 min -->
           </div>
         </div>
 
-        <div class="planner-goal-row">
-          <select id="plannerCatSelect" class="cream-select" aria-label="专注分类">
-            <option value="学习">学习</option>
-            <option value="工作">工作</option>
-            <option value="阅读">阅读</option>
-            <option value="数学理科">数学理科</option>
-            <option value="写作业">写作业</option>
-          </select>
-          <input id="plannerGoalInput" class="cream-input" type="text" maxlength="24" placeholder="这次想做点什么（选填）" />
+        <!-- Unified Single-Capsule Category + Goal Input Row (zh_04 1:1) -->
+        <div class="planner-unified-input">
+          <select id="plannerCatSelect" class="unified-cat-select" aria-label="专注分类"></select>
+          <span class="unified-divider" aria-hidden="true"></span>
+          <input id="plannerGoalInput" class="unified-goal-input" type="text" maxlength="24" placeholder="这次想做点什么（选填）" />
+        </div>
+
+        <!-- Inline Custom Category Creator (toggled when choosing "+ 自定义分类") -->
+        <div id="customCatCreator" class="custom-cat-creator hidden">
+          <input id="customCatNameInput" class="custom-cat-input" type="text" maxlength="8" placeholder="新分类名（如：练琴、备考）" />
+          <div id="customCatColors" class="custom-cat-colors"></div>
+          <button id="btnSaveCustomCat" class="custom-cat-save" type="button">添加</button>
+          <button id="btnCancelCustomCat" class="custom-cat-cancel" type="button">取消</button>
         </div>
 
         <div class="planner-cta-row">

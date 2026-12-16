@@ -311,6 +311,27 @@ export class SoundscapeEngine {
     this.tracks.chime.gain.setTargetAtTime(Math.min(1, this.volumes.chime * this.spatialMult.chime) * 0.38, now, 0.25);
   }
 
+  playTickClick() {
+    try {
+      if (!this.ctx || this.ctx.state !== 'running') return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const env = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1180, now);
+      osc.frequency.exponentialRampToValueAtTime(420, now + 0.016);
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.exponentialRampToValueAtTime(0.035, now + 0.002);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + 0.018);
+      osc.connect(env);
+      env.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.02);
+    } catch {
+      // ignore audio context block
+    }
+  }
+
   playCompletionChime() {
     try {
       this._ensureContext();

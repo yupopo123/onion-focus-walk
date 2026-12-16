@@ -882,28 +882,79 @@ body.focus-immersed .bottom-action-wrap * {
   color: var(--ink);
 }
 
-/* Pre-Walk Route Planner (zh_04) */
+/* Pre-Walk Route Planner (zh_04 1:1 full-bleed map + continuous ruler) */
 .planner-card {
-  width: min(460px, 100%);
-  padding: 14px;
+  width: min(444px, 100%);
+  padding: 0;
+  background: #faf7f0;
 }
 
 .planner-map-box {
+  position: relative;
   width: 100%;
-  height: 230px;
-  border-radius: 16px;
+  height: 276px;
   overflow: hidden;
-  border: 1px solid var(--cream-border);
+  border-bottom: 1px solid #e7dfd0;
 }
 
 .planner-map-canvas {
   width: 100%;
   height: 100%;
   display: block;
+  cursor: pointer;
+}
+
+.map-float-btn {
+  position: absolute;
+  top: 12px;
+  z-index: 6;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: rgba(255, 254, 250, 0.88);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #242129;
+  font-size: 17px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.14);
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+
+.map-float-btn:hover {
+  background: #ffffff;
+  transform: scale(1.05);
+}
+
+.map-menu-btn {
+  left: 12px;
+  font-size: 16px;
+}
+
+.map-close-btn {
+  right: 12px;
+}
+
+.map-start-hint {
+  position: absolute;
+  left: 10px;
+  bottom: 9px;
+  padding: 2.5px 8px;
+  border-radius: 999px;
+  background: rgba(255, 254, 250, 0.82);
+  color: #5b606b;
+  font-size: 10px;
+  font-weight: 600;
+  pointer-events: none;
 }
 
 .planner-body {
-  padding: 14px 6px 4px;
+  padding: 16px 20px 18px;
+  background: #faf7f0;
 }
 
 .planner-summary-row {
@@ -911,98 +962,254 @@ body.focus-immersed .bottom-action-wrap * {
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
+}
+
+.planner-dur-wrap {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
 }
 
 .planner-min-num {
-  font-size: 32px;
+  font-size: 34px;
   font-weight: 800;
-  color: var(--ink);
+  color: #1f1d24;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
 }
 
 .planner-min-unit {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 700;
-  color: var(--ink-dim);
-  margin-left: 3px;
+  color: #5f5b66;
 }
 
 .planner-route-summary {
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--ink-dim);
+  color: #6e6a73;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
+/* Continuous Draggable Physical Ruler Slider (zh_04) */
 .ruler-slider-wrap {
-  padding: 8px 4px 12px;
-  margin-bottom: 10px;
-  border-bottom: 1px solid var(--cream-border);
+  position: relative;
+  padding: 10px 6px 6px;
+  margin-bottom: 14px;
+  touch-action: none;
+  cursor: ew-resize;
+  user-select: none;
+}
+
+.ruler-range-rail {
+  position: relative;
+  height: 2px;
+  margin: 0 12px 7px;
+  background: #e6dfd0;
+  border-radius: 999px;
+}
+
+.ruler-range-line {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 2.5px;
+  border-radius: 999px;
+  background: #d14336;
+  width: 24%;
+}
+
+.ruler-needle {
+  position: absolute;
+  top: -3px;
+  left: 24%;
+  width: 3px;
+  height: 23px;
+  border-radius: 2px;
+  background: #c93d32;
+  transform: translateX(-50%);
+  pointer-events: none;
+  box-shadow: 0 2px 6px rgba(201, 61, 50, 0.35);
+}
+
+.ruler-needle::before {
+  content: '';
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  transform: translateX(-50%);
+  border: 4px solid transparent;
+  border-top-color: #c93d32;
 }
 
 .ruler-track {
-  display: grid;
-  grid-template-columns: repeat(9, 1fr);
-  gap: 4px;
-  align-items: end;
+  position: relative;
+  margin: 0 12px;
+  height: 40px;
 }
 
-.ruler-tick {
+.ruler-slot {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  width: 14px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
-  padding: 5px 2px;
-  border-radius: 8px;
-  color: var(--ink-dim);
-  font-size: 11px;
-  font-weight: 600;
+  padding: 0;
+  color: #8b857b;
+  cursor: ew-resize;
 }
 
-.ruler-tick-bar {
-  width: 2px;
-  height: 12px;
-  background: #b8b0a0;
+.ruler-slot-bar {
+  width: 1.5px;
+  height: 8px;
   border-radius: 2px;
+  background: #ccc4b4;
+  transition: background 0.12s ease, height 0.12s ease;
 }
 
-.ruler-tick.active .ruler-tick-bar {
-  width: 3px;
-  height: 20px;
-  background: var(--vermilion);
+.ruler-slot.major .ruler-slot-bar {
+  width: 2px;
+  height: 13px;
+  background: #9e9688;
 }
 
-.ruler-tick.active {
-  color: var(--vermilion);
+.ruler-slot.active .ruler-slot-bar {
+  background: transparent;
+}
+
+.ruler-slot-lbl {
+  margin-top: 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #7c766d;
+  white-space: nowrap;
+  line-height: 1;
+}
+
+.ruler-slot.active .ruler-slot-lbl {
+  color: #c93d32;
   font-weight: 800;
-  background: rgba(201, 61, 50, 0.08);
 }
 
-.planner-goal-row {
+.ruler-slot-sub {
+  margin-top: 1px;
+  font-size: 9px;
+  color: #9e978c;
+  white-space: nowrap;
+}
+
+/* Unified Single-Capsule Category + Goal Input Row (zh_04 1:1) */
+.planner-unified-input {
   display: flex;
+  align-items: center;
   gap: 8px;
-  margin-bottom: 14px;
+  padding: 4px 12px;
+  border-radius: 13px;
+  background: #efece2;
+  border: 1px solid #e2dac9;
+  margin-bottom: 12px;
 }
 
-.cream-select {
-  padding: 9px 10px;
-  border-radius: 12px;
-  background: var(--cream-card);
-  border: 1px solid var(--cream-border);
+.unified-cat-select {
+  border: none;
+  background: transparent;
+  padding: 7px 2px;
   font-size: 13px;
   font-weight: 700;
-  color: var(--ink);
+  color: #242129;
+  outline: none;
+  cursor: pointer;
+  max-width: 112px;
+}
+
+.unified-divider {
+  width: 1px;
+  height: 18px;
+  background: #d5ccb8;
+  flex-shrink: 0;
+}
+
+.unified-goal-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 7px 2px;
+  font-size: 13px;
+  color: #242129;
   outline: none;
 }
 
-.cream-input {
-  flex: 1;
-  padding: 9px 12px;
+.unified-goal-input::placeholder {
+  color: #9e988e;
+}
+
+/* Inline Custom Category Creator */
+.custom-cat-creator {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding: 8px 10px;
+  margin-bottom: 12px;
   border-radius: 12px;
-  background: var(--cream-card);
-  border: 1px solid var(--cream-border);
-  font-size: 13px;
-  color: var(--ink);
+  background: #f4efe3;
+  border: 1px dashed #d3c9b4;
+}
+
+.custom-cat-input {
+  flex: 1;
+  min-width: 130px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid #d9d0be;
+  background: #ffffff;
+  font-size: 12px;
+  color: #242129;
   outline: none;
+}
+
+.custom-cat-colors {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cat-color-dot {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+
+.cat-color-dot.active {
+  border-color: #1f1d24;
+  transform: scale(1.12);
+}
+
+.custom-cat-save {
+  padding: 5px 11px;
+  border-radius: 8px;
+  background: var(--vermilion);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.custom-cat-cancel {
+  padding: 5px 8px;
+  border-radius: 8px;
+  color: #6e6a73;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .planner-cta-row {
@@ -1013,18 +1220,19 @@ body.focus-immersed .bottom-action-wrap * {
 .guard-pill {
   padding: 11px 14px;
   border-radius: 999px;
-  background: #f5ebe6;
-  border: 1px solid #e7cfc8;
-  color: #8c3a32;
+  background: rgba(201, 61, 50, 0.06);
+  border: 1.5px solid rgba(201, 61, 50, 0.30);
+  color: #b8372c;
   font-size: 12.5px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  white-space: nowrap;
 }
 
 .guard-pill.active {
-  background: #fde2df;
+  background: rgba(201, 61, 50, 0.14);
   border-color: var(--vermilion);
   color: var(--vermilion);
 }
@@ -1037,7 +1245,7 @@ body.focus-immersed .bottom-action-wrap * {
   color: #ffffff;
   font-size: 14.5px;
   font-weight: 700;
-  box-shadow: 0 6px 18px rgba(201, 61, 50, 0.3);
+  box-shadow: 0 6px 18px rgba(201, 61, 50, 0.28);
 }
 
 .start-vermilion-cta:hover {
