@@ -1,12 +1,15 @@
 /**
- * Procedural 4-Channel Ambient Soundscape Engine (Pure Web Audio API)
- * Zero external audio assets — offline-safe, calm, spatial & weather reactive.
+ * 6-Track 3D-Coordinate Spatial Ambient Soundscape Engine (Pure Web Audio API)
  *
- * Tracks:
- *  - water:  海浪 / 明浩湖水 (brown noise + slow surf LFO)
- *  - rain:   细雨 / 落雪 (bandpass pink noise + soft stochastic droplets)
- *  - wind:   林风 / 青岚稻浪 (dual sweeping resonant lowpass filters)
- *  - chime:  能源塔 / 晶洞谐振 (soft pentatonic harmonic bell tones)
+ * Implements FocusWalk's signature acoustic realism:
+ *  - "走到水边，水声就近了。下起雨来，鸟也不叫了。"
+ *  - Tracks:
+ *      birds : 林间鸟鸣 (auto-silenced when weather === 'rain' or 'aurora')
+ *      water : 海浪 / 明浩湖流水 (louder near water emitters)
+ *      wind  : 松竹微风 / 稻浪
+ *      rain  : 细雨 / 雪落沙沙声
+ *      bell  : 远方学园钟声 / 寺钟谐音 (louder near spires/temples)
+ *      chime : 晶魄洞穴 / 能源塔空灵谐振
  */
 
 export class SoundscapeEngine {
@@ -15,15 +18,22 @@ export class SoundscapeEngine {
     this.masterGain = null;
     this.isPlaying = false;
     this.volumes = {
+      birds: 0.45,
       water: 0.45,
+      wind: 0.32,
       rain: 0.0,
-      wind: 0.35,
+      bell: 0.35,
       chime: 0.25,
     };
-    this.proximityBoost = { water: 1.0, wind: 1.0 };
+    this.spatialMult = {
+      birds: 1.0,
+      water: 1.0,
+      bell: 1.0,
+      chime: 1.0,
+    };
+    this.rainSilencesBirds = false;
     this.tracks = {};
-    this.chimeTimer = null;
-    this.dropletTimer = null;
+    this.timers = [];
   }
 
   _ensureContext() {
@@ -35,7 +45,6 @@ export class SoundscapeEngine {
     this.masterGain.gain.value = 0.0001;
     this.masterGain.connect(this.ctx.destination);
 
-    // Create shared noise buffers (4 seconds looping)
     const sr = this.ctx.sampleRate;
     const len = sr * 4;
     const brownBuf = this.ctx.createBuffer(2, len, sr);
@@ -47,194 +56,187 @@ export class SoundscapeEngine {
       let lastBrown = 0;
       let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
       for (let i = 0; i < len; i++) {
-        const white = Math.random() * 2 - 1;
-        // Brown noise
-        lastBrown = (lastBrown + 0.02 * white) / 1.02;
+        const w = Math.random() * 2 - 1;
+        lastBrown = (lastBrown + 0.02 * w) / 1.02;
         bOut[i] = Math.max(-1, Math.min(1, lastBrown * 3.2));
-        // Pink noise (Paul Kellet filter)
-        b0 = 0.99886 * b0 + white * 0.0555179;
-        b1 = 0.99332 * b1 + white * 0.0750759;
-        b2 = 0.96900 * b2 + white * 0.1538520;
-        b3 = 0.86650 * b3 + white * 0.3104856;
-        b4 = 0.55000 * b4 + white * 0.5329522;
-        b5 = -0.7616 * b5 - white * 0.0168980;
-        pOut[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.06;
-        b6 = white * 0.115926;
+        b0 = 0.99886 * b0 + w * 0.0555179;
+        b1 = 0.99332 * b1 + w * 0.0750759;
+        b2 = 0.96900 * b2 + w * 0.1538520;
+        b3 = 0.86650 * b3 + w * 0.3104856;
+        b4 = 0.55000 * b4 + w * 0.5329522;
+        b5 = -0.7616 * b5 - w * 0.0168980;
+        pOut[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.06;
+        b6 = w * 0.115926;
       }
     }
 
-    // 1. WATER TRACK (Ocean surf / lake lapping)
+    // 1. Water surf
     const waterSrc = this.ctx.createBufferSource();
     waterSrc.buffer = brownBuf;
     waterSrc.loop = true;
-
     const waterFilter = this.ctx.createBiquadFilter();
     waterFilter.type = 'lowpass';
-    waterFilter.frequency.value = 380;
-    waterFilter.Q.value = 0.8;
-
+    waterFilter.frequency.value = 390;
     const surfGain = this.ctx.createGain();
     surfGain.gain.value = 0.55;
-
     const surfLfo = this.ctx.createOscillator();
-    surfLfo.frequency.value = 0.11; // ~9 sec gentle ocean wave cycle
-    const surfLfoDepth = this.ctx.createGain();
-    surfLfoDepth.gain.value = 0.25;
-    surfLfo.connect(surfLfoDepth);
-    surfLfoDepth.connect(surfGain.gain);
-
-    const surfFreqLfo = this.ctx.createGain();
-    surfFreqLfo.gain.value = 180;
-    surfLfo.connect(surfFreqLfo);
-    surfFreqLfo.connect(waterFilter.frequency);
-
-    const waterTrackGain = this.ctx.createGain();
-    waterTrackGain.gain.value = this.volumes.water * 0.65;
-
+    surfLfo.frequency.value = 0.11;
+    const surfDepth = this.ctx.createGain();
+    surfDepth.gain.value = 0.25;
+    surfLfo.connect(surfDepth);
+    surfDepth.connect(surfGain.gain);
+    const waterGain = this.ctx.createGain();
     waterSrc.connect(waterFilter);
     waterFilter.connect(surfGain);
-    surfGain.connect(waterTrackGain);
-    waterTrackGain.connect(this.masterGain);
+    surfGain.connect(waterGain);
+    waterGain.connect(this.masterGain);
     waterSrc.start();
     surfLfo.start();
-    this.tracks.water = { gain: waterTrackGain };
+    this.tracks.water = waterGain;
 
-    // 2. RAIN / SNOW TRACK (Bandpass pink hiss + subtle droplets)
-    const rainSrc = this.ctx.createBufferSource();
-    rainSrc.buffer = pinkBuf;
-    rainSrc.loop = true;
-
-    const rainHP = this.ctx.createBiquadFilter();
-    rainHP.type = 'highpass';
-    rainHP.frequency.value = 650;
-
-    const rainLP = this.ctx.createBiquadFilter();
-    rainLP.type = 'lowpass';
-    rainLP.frequency.value = 4200;
-
-    const rainTrackGain = this.ctx.createGain();
-    rainTrackGain.gain.value = this.volumes.rain * 0.5;
-
-    rainSrc.connect(rainHP);
-    rainHP.connect(rainLP);
-    rainLP.connect(rainTrackGain);
-    rainTrackGain.connect(this.masterGain);
-    rainSrc.start();
-    this.tracks.rain = { gain: rainTrackGain };
-
-    // 3. WIND / RICE-FIELD BREEZE TRACK
+    // 2. Wind
     const windSrc = this.ctx.createBufferSource();
     windSrc.buffer = pinkBuf;
     windSrc.loop = true;
-
     const windFilter = this.ctx.createBiquadFilter();
     windFilter.type = 'bandpass';
     windFilter.frequency.value = 520;
-    windFilter.Q.value = 2.4;
-
-    const windLfo = this.ctx.createOscillator();
-    windLfo.frequency.value = 0.08;
-    const windLfoDepth = this.ctx.createGain();
-    windLfoDepth.gain.value = 220;
-    windLfo.connect(windLfoDepth);
-    windLfoDepth.connect(windFilter.frequency);
-
-    const windTrackGain = this.ctx.createGain();
-    windTrackGain.gain.value = this.volumes.wind * 0.55;
-
+    windFilter.Q.value = 2.3;
+    const windGain = this.ctx.createGain();
     windSrc.connect(windFilter);
-    windFilter.connect(windTrackGain);
-    windTrackGain.connect(this.masterGain);
+    windFilter.connect(windGain);
+    windGain.connect(this.masterGain);
     windSrc.start();
-    windLfo.start();
-    this.tracks.wind = { gain: windTrackGain };
+    this.tracks.wind = windGain;
 
-    // 4. ENERGY SPIRE / CRYSTAL CHIME BUS
-    const chimeTrackGain = this.ctx.createGain();
-    chimeTrackGain.gain.value = this.volumes.chime * 0.35;
+    // 3. Rain
+    const rainSrc = this.ctx.createBufferSource();
+    rainSrc.buffer = pinkBuf;
+    rainSrc.loop = true;
+    const rainHP = this.ctx.createBiquadFilter();
+    rainHP.type = 'highpass';
+    rainHP.frequency.value = 700;
+    const rainLP = this.ctx.createBiquadFilter();
+    rainLP.type = 'lowpass';
+    rainLP.frequency.value = 4200;
+    const rainGain = this.ctx.createGain();
+    rainSrc.connect(rainHP);
+    rainHP.connect(rainLP);
+    rainLP.connect(rainGain);
+    rainGain.connect(this.masterGain);
+    rainSrc.start();
+    this.tracks.rain = rainGain;
 
+    // 4. Birds bus
+    const birdsGain = this.ctx.createGain();
+    birdsGain.connect(this.masterGain);
+    this.tracks.birds = birdsGain;
+
+    // 5. Bell bus
+    const bellGain = this.ctx.createGain();
+    bellGain.connect(this.masterGain);
+    this.tracks.bell = bellGain;
+
+    // 6. Chime bus with warm delay
+    const chimeGain = this.ctx.createGain();
     const delay = this.ctx.createDelay(1.0);
     delay.delayTime.value = 0.42;
     const fb = this.ctx.createGain();
-    fb.gain.value = 0.32;
-    const delayFilter = this.ctx.createBiquadFilter();
-    delayFilter.type = 'lowpass';
-    delayFilter.frequency.value = 1800;
-
-    chimeTrackGain.connect(this.masterGain);
-    chimeTrackGain.connect(delay);
-    delay.connect(delayFilter);
-    delayFilter.connect(fb);
+    fb.gain.value = 0.3;
+    chimeGain.connect(this.masterGain);
+    chimeGain.connect(delay);
+    delay.connect(fb);
     fb.connect(delay);
-    delayFilter.connect(this.masterGain);
-    this.tracks.chime = { gain: chimeTrackGain };
+    delay.connect(this.masterGain);
+    this.tracks.chime = chimeGain;
   }
 
   _startLoops() {
     this._stopLoops();
-    const pentatonic = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5]; // C5 D5 E5 G5 A5 C6
 
-    const scheduleChime = () => {
+    const birdLoop = () => {
       if (!this.isPlaying || !this.ctx) return;
-      if (this.volumes.chime > 0.02) {
+      if (!this.rainSilencesBirds && this.volumes.birds > 0.03) {
+        const now = this.ctx.currentTime;
+        const chirps = 2 + Math.floor(Math.random() * 2);
+        for (let i = 0; i < chirps; i++) {
+          const t = now + i * 0.14;
+          const osc = this.ctx.createOscillator();
+          const env = this.ctx.createGain();
+          const f = 2100 + Math.random() * 1400;
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(f, t);
+          osc.frequency.exponentialRampToValueAtTime(f * 1.28, t + 0.06);
+          env.gain.setValueAtTime(0.0001, t);
+          env.gain.exponentialRampToValueAtTime(0.045, t + 0.015);
+          env.gain.exponentialRampToValueAtTime(0.0001, t + 0.11);
+          osc.connect(env);
+          env.connect(this.tracks.birds);
+          osc.start(t);
+          osc.stop(t + 0.12);
+        }
+      }
+      this.timers.push(setTimeout(birdLoop, 1800 + Math.random() * 3400));
+    };
+
+    const bellLoop = () => {
+      if (!this.isPlaying || !this.ctx) return;
+      if (this.volumes.bell > 0.03) {
+        const now = this.ctx.currentTime;
+        [220, 440, 660].forEach((f, idx) => {
+          const osc = this.ctx.createOscillator();
+          const env = this.ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(f, now);
+          env.gain.setValueAtTime(0.0001, now);
+          env.gain.exponentialRampToValueAtTime(0.06 / (idx + 1), now + 0.04);
+          env.gain.exponentialRampToValueAtTime(0.0001, now + 4.2);
+          osc.connect(env);
+          env.connect(this.tracks.bell);
+          osc.start(now);
+          osc.stop(now + 4.3);
+        });
+      }
+      this.timers.push(setTimeout(bellLoop, 6500 + Math.random() * 6000));
+    };
+
+    const pentatonic = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5];
+    const chimeLoop = () => {
+      if (!this.isPlaying || !this.ctx) return;
+      if (this.volumes.chime > 0.03) {
         const now = this.ctx.currentTime;
         const osc = this.ctx.createOscillator();
         const env = this.ctx.createGain();
-        const freq = pentatonic[Math.floor(Math.random() * pentatonic.length)];
         osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, now);
+        osc.frequency.setValueAtTime(pentatonic[Math.floor(Math.random() * pentatonic.length)], now);
         env.gain.setValueAtTime(0.0001, now);
-        env.gain.exponentialRampToValueAtTime(0.14, now + 0.06);
-        env.gain.exponentialRampToValueAtTime(0.0001, now + 2.8);
+        env.gain.exponentialRampToValueAtTime(0.12, now + 0.05);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + 2.6);
         osc.connect(env);
-        env.connect(this.tracks.chime.gain);
+        env.connect(this.tracks.chime);
         osc.start(now);
-        osc.stop(now + 2.9);
+        osc.stop(now + 2.7);
       }
-      this.chimeTimer = setTimeout(scheduleChime, 3200 + Math.random() * 4800);
+      this.timers.push(setTimeout(chimeLoop, 3200 + Math.random() * 4200));
     };
 
-    const scheduleDrop = () => {
-      if (!this.isPlaying || !this.ctx) return;
-      if (this.volumes.rain > 0.15 && Math.random() < 0.7) {
-        const now = this.ctx.currentTime;
-        const osc = this.ctx.createOscillator();
-        const env = this.ctx.createGain();
-        const base = 1100 + Math.random() * 1600;
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(base, now);
-        osc.frequency.exponentialRampToValueAtTime(base * 1.45, now + 0.045);
-        env.gain.setValueAtTime(0.0001, now);
-        env.gain.exponentialRampToValueAtTime(0.035, now + 0.006);
-        env.gain.exponentialRampToValueAtTime(0.0001, now + 0.06);
-        osc.connect(env);
-        env.connect(this.tracks.rain.gain);
-        osc.start(now);
-        osc.stop(now + 0.07);
-      }
-      this.dropletTimer = setTimeout(scheduleDrop, 180 + Math.random() * 420);
-    };
-
-    this.chimeTimer = setTimeout(scheduleChime, 1200);
-    this.dropletTimer = setTimeout(scheduleDrop, 400);
+    this.timers.push(setTimeout(birdLoop, 700));
+    this.timers.push(setTimeout(bellLoop, 1800));
+    this.timers.push(setTimeout(chimeLoop, 1200));
   }
 
   _stopLoops() {
-    if (this.chimeTimer) clearTimeout(this.chimeTimer);
-    if (this.dropletTimer) clearTimeout(this.dropletTimer);
-    this.chimeTimer = null;
-    this.dropletTimer = null;
+    this.timers.forEach((id) => clearTimeout(id));
+    this.timers = [];
   }
 
   async start() {
     this._ensureContext();
-    if (this.ctx.state === 'suspended') {
-      await this.ctx.resume();
-    }
+    if (this.ctx.state === 'suspended') await this.ctx.resume();
     this.isPlaying = true;
     const now = this.ctx.currentTime;
     this.masterGain.gain.cancelScheduledValues(now);
-    this.masterGain.gain.setTargetAtTime(0.85, now, 0.35);
+    this.masterGain.gain.setTargetAtTime(0.9, now, 0.3);
     this._applyGains();
     this._startLoops();
   }
@@ -258,8 +260,8 @@ export class SoundscapeEngine {
     return true;
   }
 
-  setVolume(track, value) {
-    this.volumes[track] = Math.max(0, Math.min(1, value));
+  setVolume(track, val) {
+    this.volumes[track] = Math.max(0, Math.min(1, val));
     this._applyGains();
   }
 
@@ -270,27 +272,42 @@ export class SoundscapeEngine {
     this._applyGains();
   }
 
-  setProximityBoost(waterMult = 1.0, windMult = 1.0) {
-    this.proximityBoost.water = waterMult;
-    this.proximityBoost.wind = windMult;
+  /**
+   * 3D Coordinate Distance Spatial Mixing:
+   * - Water gets louder as traveler walks near lakes/harbors/bridges
+   * - Rain / Storm automatically silences forest birds
+   */
+  updateSpatial(pos3D, emitters, weather) {
+    this.rainSilencesBirds = weather === 'rain' || weather === 'aurora';
+    if (!emitters || !pos3D) return;
+
+    const minDist = (pts) => {
+      if (!pts?.length) return 30;
+      let m = 999;
+      for (const [ex, ez] of pts) {
+        const d = Math.hypot(pos3D.x - ex, pos3D.z - ez);
+        if (d < m) m = d;
+      }
+      return m;
+    };
+
+    const prox = (d) => Math.max(0.35, Math.min(1.5, 1.5 - d / 26));
+    this.spatialMult.water = prox(minDist(emitters.water));
+    this.spatialMult.birds = this.rainSilencesBirds ? 0 : prox(minDist(emitters.forest));
+    this.spatialMult.bell = prox(minDist(emitters.bell));
+    this.spatialMult.chime = prox(minDist(emitters.chime));
     this._applyGains();
   }
 
   _applyGains() {
     if (!this.ctx || !this.tracks.water) return;
     const now = this.ctx.currentTime;
-    this.tracks.water.gain.gain.setTargetAtTime(
-      Math.min(1, this.volumes.water * this.proximityBoost.water) * 0.65,
-      now,
-      0.25
-    );
-    this.tracks.rain.gain.gain.setTargetAtTime(this.volumes.rain * 0.5, now, 0.25);
-    this.tracks.wind.gain.gain.setTargetAtTime(
-      Math.min(1, this.volumes.wind * this.proximityBoost.wind) * 0.55,
-      now,
-      0.25
-    );
-    this.tracks.chime.gain.gain.setTargetAtTime(this.volumes.chime * 0.35, now, 0.25);
+    this.tracks.water.gain.setTargetAtTime(Math.min(1, this.volumes.water * this.spatialMult.water) * 0.65, now, 0.25);
+    this.tracks.wind.gain.setTargetAtTime(this.volumes.wind * 0.52, now, 0.25);
+    this.tracks.rain.gain.setTargetAtTime(this.volumes.rain * 0.55, now, 0.25);
+    this.tracks.birds.gain.setTargetAtTime(Math.min(1, this.volumes.birds * this.spatialMult.birds) * 0.75, now, 0.25);
+    this.tracks.bell.gain.setTargetAtTime(Math.min(1, this.volumes.bell * this.spatialMult.bell) * 0.55, now, 0.25);
+    this.tracks.chime.gain.setTargetAtTime(Math.min(1, this.volumes.chime * this.spatialMult.chime) * 0.38, now, 0.25);
   }
 
   playCompletionChime() {
@@ -298,23 +315,22 @@ export class SoundscapeEngine {
       this._ensureContext();
       if (this.ctx.state === 'suspended') this.ctx.resume();
       const now = this.ctx.currentTime;
-      const notes = [523.25, 659.25, 783.99, 1046.5];
-      notes.forEach((freq, idx) => {
+      [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
         const osc = this.ctx.createOscillator();
         const env = this.ctx.createGain();
         osc.type = 'triangle';
         const t = now + idx * 0.14;
         osc.frequency.setValueAtTime(freq, t);
         env.gain.setValueAtTime(0.0001, t);
-        env.gain.exponentialRampToValueAtTime(0.16, t + 0.03);
-        env.gain.exponentialRampToValueAtTime(0.0001, t + 1.5);
+        env.gain.exponentialRampToValueAtTime(0.15, t + 0.03);
+        env.gain.exponentialRampToValueAtTime(0.0001, t + 1.4);
         osc.connect(env);
         env.connect(this.ctx.destination);
         osc.start(t);
-        osc.stop(t + 1.6);
+        osc.stop(t + 1.5);
       });
     } catch {
-      // Ignore if audio context blocked before user gesture
+      // ignore audio context block before gesture
     }
   }
 }

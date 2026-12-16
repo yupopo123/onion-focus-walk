@@ -3,40 +3,60 @@ import {
   TRAVELERS,
   BUDDIES,
   ENCOUNTERS,
+  HATS,
+  COATS,
+  SEASONS,
+  WEATHER_OPTIONS,
   COLLECTOR_TIERS,
   STAR_RANKS,
-  TIME_LABELS,
-  WEATHER_LABELS,
+  CATEGORY_COLORS,
   renderTravelerSvg,
 } from './data/worldview.js';
+import { OnionWorld3D } from './scene/world3d.js';
+import { drawCartographicMap, drawStampCanvas } from './ui/cartography.js';
 import { SoundscapeEngine } from './audio/soundscape.js';
 
-const STORAGE_KEY = 'onion_focus_walk_state_v1';
+const STORAGE_KEY = 'onion_focus_walk_v2_state';
+
+const RULER_STEPS = [
+  { label: '∞', seconds: 0, isFree: true },
+  { label: '⚡15s', seconds: 15, isDemo: true },
+  { label: '5分', seconds: 300 },
+  { label: '15', seconds: 900 },
+  { label: '25', seconds: 1500 },
+  { label: '30', seconds: 1800 },
+  { label: '45', seconds: 2700 },
+  { label: '60', seconds: 3600 },
+  { label: '90', seconds: 5400 },
+];
 
 const DEFAULT_STATE = {
-  viewMode: 'planet', // 'planet' | 'continent'
   activeContinentId: 'fanyi',
   sandboxUnlocked: false,
   selectedTravelerId: 'goudan',
   selectedBuddyId: 'bunini',
-  timerMode: 'countdown', // 'countdown' | 'freewalk'
-  selectedDurationSec: 1500, // 25 min default
-  selectedCategory: '数学/理科',
+  selectedHatId: 'straw',
+  selectedCoatId: 'violet',
+  plannedSeconds: 1500, // 0 = Free Walk
+  selectedCategory: '学习',
   goalText: '',
-  timeSetting: 'auto', // 'auto' | 'day' | 'dusk' | 'night'
-  weatherSetting: 'clear', // 'clear' | 'rain' | 'snow' | 'aurora'
+  focusGuard: false,
+  followRealTime: true,
+  hour: new Date().getHours() + new Date().getMinutes() / 60,
+  season: 'spring',
+  weather: 'clear',
   totalFocusSec: 0,
   totalDistanceKm: 0,
   totalEnergy: 0,
   bestSingleSessionSec: 0,
   continentProgress: {
-    fanyi: 0.06,
-    qinglan: 0.04,
-    yawa: 0.04,
-    snowland: 0.04,
-    thunder: 0.04,
+    fanyi: 0.0,
+    qinglan: 0.0,
+    yawa: 0.0,
+    snowland: 0.0,
+    thunder: 0.0,
   },
-  visitedLandmarks: ['fanyi_linze'],
+  visitedStops: ['fanyi_spire'],
   unlockedEncounters: [],
   postcards: [],
 };
@@ -59,35 +79,43 @@ function loadState() {
   }
 }
 
-class OnionWalkApp {
+class OnionWalkV2 {
   constructor() {
     this.state = loadState();
     this.sound = new SoundscapeEngine();
 
-    // Live session runtime state
+    if (this.state.followRealTime) {
+      const now = new Date();
+      this.state.hour = now.getHours() + now.getMinutes() / 60;
+    }
+
     this.session = {
-      running: false,
+      active: false,
+      isFreeWalk: false,
       paused: false,
       wasPaused: false,
+      isDemo15s: false,
       startEpochMs: 0,
       accumulatedSec: 0,
       targetSec: 1500,
-      mode: 'countdown',
       startProgress: 0,
-      sessionDistanceKm: 0,
-      isDemo15s: false,
-      rafId: null,
+      sessionKm: 0,
+      distractions: 0,
       tickTimer: null,
     };
 
+    // Free-roam click-to-walk target
+    this.roamTargetT = null;
+    this.roamTimer = null;
+
+    this.calendarYear = new Date().getFullYear();
+    this.calendarMonth = new Date().getMonth();
     this.pendingPostcard = null;
-    this.weatherParticles = [];
-    this.weatherCanvas = document.getElementById('weatherCanvas');
-    this.weatherCtx = this.weatherCanvas.getContext('2d');
+    this.stampThumbCache = {};
 
     this._cacheDom();
+    this._init3DWorld();
     this._bindEvents();
-    this._initWeatherCanvas();
     this._renderAll();
   }
 
@@ -95,184 +123,191 @@ class OnionWalkApp {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
     } catch {
-      // Ignore quota errors in private browsing
+      // ignore private storage limits
     }
   }
 
   _cacheDom() {
     this.el = {
-      planetView: document.getElementById('planetView'),
-      continentView: document.getElementById('continentView'),
-      planetPins: document.getElementById('planetPins'),
-      continentImg: document.getElementById('continentImg'),
-      landmarkPins: document.getElementById('landmarkPins'),
-      routeBasePath: document.getElementById('routeBasePath'),
-      routeWalkedPath: document.getElementById('routeWalkedPath'),
-      travelerMarker: document.getElementById('travelerMarker'),
-      travelerBubble: document.getElementById('travelerBubble'),
-      travelerAvatar: document.getElementById('travelerAvatar'),
-      buddyAvatar: document.getElementById('buddyAvatar'),
+      worldCanvas: document.getElementById('worldCanvas'),
+      overlayLabels: document.getElementById('overlayLabels'),
+      mainTimerText: document.getElementById('mainTimerText'),
+      mainPlaceSub: document.getElementById('mainPlaceSub'),
+      focusGoalPill: document.getElementById('focusGoalPill'),
 
-      // HUD
-      btnPlanetView: document.getElementById('btnPlanetView'),
-      btnContinentView: document.getElementById('btnContinentView'),
-      activeContinentLabel: document.getElementById('activeContinentLabel'),
+      btnOpenPlanet: document.getElementById('btnOpenPlanet'),
+      btnContinentName: document.getElementById('btnContinentName'),
+      btnCameraMode: document.getElementById('btnCameraMode'),
+      cameraModeIcon: document.getElementById('cameraModeIcon'),
+      cameraModeText: document.getElementById('cameraModeText'),
+      btnRecenter: document.getElementById('btnRecenter'),
       sandboxToggle: document.getElementById('sandboxToggle'),
-      btnZenMode: document.getElementById('btnZenMode'),
-      btnExitZen: document.getElementById('btnExitZen'),
-      btnCollectorPill: document.getElementById('btnCollectorPill'),
-      collectorTierText: document.getElementById('collectorTierText'),
-      energyCountText: document.getElementById('energyCountText'),
-      btnAlbumPill: document.getElementById('btnAlbumPill'),
-      starRankText: document.getElementById('starRankText'),
-      stampCountBadge: document.getElementById('stampCountBadge'),
 
-      // Docks
-      planetDockHint: document.getElementById('planetDockHint'),
-      planetSummarySub: document.getElementById('planetSummarySub'),
-      btnQuickEnter: document.getElementById('btnQuickEnter'),
-      setupDock: document.getElementById('setupDock'),
-      focusDock: document.getElementById('focusDock'),
-      durationPicker: document.getElementById('durationPicker'),
-      freewalkHint: document.getElementById('freewalkHint'),
-      categoryPills: document.getElementById('categoryPills'),
-      goalInput: document.getElementById('goalInput'),
-      dockTravelerBadge: document.getElementById('dockTravelerBadge'),
-      dockAtmosBadge: document.getElementById('dockAtmosBadge'),
-      btnOpenRoster: document.getElementById('btnOpenRoster'),
+      btnOpenWardrobe: document.getElementById('btnOpenWardrobe'),
+      wardrobeChipText: document.getElementById('wardrobeChipText'),
       btnOpenAtmosphere: document.getElementById('btnOpenAtmosphere'),
-      btnStartFocus: document.getElementById('btnStartFocus'),
+      atmosChipIcon: document.getElementById('atmosChipIcon'),
+      atmosChipText: document.getElementById('atmosChipText'),
+      btnOpenJournal: document.getElementById('btnOpenJournal'),
+      journalCountBadge: document.getElementById('journalCountBadge'),
 
-      // Focus HUD
-      focusTimerDisplay: document.getElementById('focusTimerDisplay'),
-      focusCatTag: document.getElementById('focusCatTag'),
-      focusGoalText: document.getElementById('focusGoalText'),
-      focusRouteLine: document.getElementById('focusRouteLine'),
-      btnFocusAudio: document.getElementById('btnFocusAudio'),
-      focusAudioIcon: document.getElementById('focusAudioIcon'),
+      idleActions: document.getElementById('idleActions'),
+      activeActions: document.getElementById('activeActions'),
+      btnOpenPlanner: document.getElementById('btnOpenPlanner'),
+      btnFreeRoam: document.getElementById('btnFreeRoam'),
+      btnToggleAudioQuick: document.getElementById('btnToggleAudioQuick'),
+      quickAudioIco: document.getElementById('quickAudioIco'),
+      quickAudioTxt: document.getElementById('quickAudioTxt'),
       btnPauseResume: document.getElementById('btnPauseResume'),
-      btnFinishEarly: document.getElementById('btnFinishEarly'),
+      btnFinishSession: document.getElementById('btnFinishSession'),
 
-      // Lore popover
+      stopTimeline: document.getElementById('stopTimeline'),
+
       lorePopover: document.getElementById('lorePopover'),
       loreCloseBtn: document.getElementById('loreCloseBtn'),
       loreTag: document.getElementById('loreTag'),
       loreTitle: document.getElementById('loreTitle'),
       loreDesc: document.getElementById('loreDesc'),
       loreSpecies: document.getElementById('loreSpecies'),
+      loreActionRow: document.getElementById('loreActionRow'),
+      btnWalkToLandmark: document.getElementById('btnWalkToLandmark'),
 
-      // Modals
-      rosterModal: document.getElementById('rosterModal'),
-      travelerGrid: document.getElementById('travelerGrid'),
+      // Planner
+      plannerModal: document.getElementById('plannerModal'),
+      plannerMapCanvas: document.getElementById('plannerMapCanvas'),
+      plannerDurationNum: document.getElementById('plannerDurationNum'),
+      plannerDurationUnit: document.getElementById('plannerDurationUnit'),
+      plannerRouteSummary: document.getElementById('plannerRouteSummary'),
+      rulerTrack: document.getElementById('rulerTrack'),
+      plannerCatSelect: document.getElementById('plannerCatSelect'),
+      plannerGoalInput: document.getElementById('plannerGoalInput'),
+      btnFocusGuard: document.getElementById('btnFocusGuard'),
+      guardStatusText: document.getElementById('guardStatusText'),
+      btnStartPlanned: document.getElementById('btnStartPlanned'),
+
+      // Planet switcher
+      planetModal: document.getElementById('planetModal'),
+      planetOverlayPins: document.getElementById('planetOverlayPins'),
+      continentCardsGrid: document.getElementById('continentCardsGrid'),
+
+      // Wardrobe
+      wardrobeModal: document.getElementById('wardrobeModal'),
+      hatGrid: document.getElementById('hatGrid'),
+      coatGrid: document.getElementById('coatGrid'),
       buddyGrid: document.getElementById('buddyGrid'),
+      travelerGrid: document.getElementById('travelerGrid'),
+
+      // Atmosphere
       atmosphereModal: document.getElementById('atmosphereModal'),
-      timeChips: document.getElementById('timeChips'),
+      hourSlider: document.getElementById('hourSlider'),
+      hourReadout: document.getElementById('hourReadout'),
+      btnFollowRealTime: document.getElementById('btnFollowRealTime'),
+      seasonChips: document.getElementById('seasonChips'),
       weatherChips: document.getElementById('weatherChips'),
-      btnToggleSound: document.getElementById('btnToggleSound'),
+      btnMasterAudio: document.getElementById('btnMasterAudio'),
+      volBirds: document.getElementById('volBirds'),
       volWater: document.getElementById('volWater'),
-      volRain: document.getElementById('volRain'),
       volWind: document.getElementById('volWind'),
+      volRain: document.getElementById('volRain'),
+      volBell: document.getElementById('volBell'),
       volChime: document.getElementById('volChime'),
+      valBirds: document.getElementById('valBirds'),
       valWater: document.getElementById('valWater'),
-      valRain: document.getElementById('valRain'),
       valWind: document.getElementById('valWind'),
+      valRain: document.getElementById('valRain'),
+      valBell: document.getElementById('valBell'),
       valChime: document.getElementById('valChime'),
 
-      // Settlement
+      // Settlement Postcard
       settlementModal: document.getElementById('settlementModal'),
-      settlementKicker: document.getElementById('settlementKicker'),
-      postcardImg: document.getElementById('postcardImg'),
-      postcardTrail: document.getElementById('postcardTrail'),
-      postcardEndDot: document.getElementById('postcardEndDot'),
-      postcardWeatherBadge: document.getElementById('postcardWeatherBadge'),
-      postcardGoal: document.getElementById('postcardGoal'),
-      postcardNumbers: document.getElementById('postcardNumbers'),
-      postcardEnergy: document.getElementById('postcardEnergy'),
-      postcardDate: document.getElementById('postcardDate'),
-      postalStamp: document.getElementById('postalStamp'),
-      stampTop: document.getElementById('stampTop'),
-      stampIcon: document.getElementById('stampIcon'),
-      stampName: document.getElementById('stampName'),
-      encounterAvatar: document.getElementById('encounterAvatar'),
-      encounterTag: document.getElementById('encounterTag'),
-      encounterNewBadge: document.getElementById('encounterNewBadge'),
-      encounterTitle: document.getElementById('encounterTitle'),
-      encounterStory: document.getElementById('encounterStory'),
-      encounterQuote: document.getElementById('encounterQuote'),
+      postcardMapCanvas: document.getElementById('postcardMapCanvas'),
+      postcardStampCanvas: document.getElementById('postcardStampCanvas'),
+      pcCatLine: document.getElementById('pcCatLine'),
+      pcTitleLine: document.getElementById('pcTitleLine'),
+      pcSubLine: document.getElementById('pcSubLine'),
+      pcEncIcon: document.getElementById('pcEncIcon'),
+      pcEncTitle: document.getElementById('pcEncTitle'),
+      pcEncNew: document.getElementById('pcEncNew'),
+      pcEncStory: document.getElementById('pcEncStory'),
+      pcEncQuote: document.getElementById('pcEncQuote'),
       btnDownloadPostcard: document.getElementById('btnDownloadPostcard'),
-      btnSavePostcard: document.getElementById('btnSavePostcard'),
+      btnCollectPostcard: document.getElementById('btnCollectPostcard'),
 
-      // Album
-      albumModal: document.getElementById('albumModal'),
-      albumKpiGrid: document.getElementById('albumKpiGrid'),
-      albumProgressionGrid: document.getElementById('albumProgressionGrid'),
-      stampCalendar: document.getElementById('stampCalendar'),
-      historyList: document.getElementById('historyList'),
-      codexProgressBar: document.getElementById('codexProgressBar'),
-      codexGrid: document.getElementById('codexGrid'),
-      landmarksCodex: document.getElementById('landmarksCodex'),
+      // Journal
+      journalModal: document.getElementById('journalModal'),
+      journalStreakBadge: document.getElementById('journalStreakBadge'),
+      calMonthTitle: document.getElementById('calMonthTitle'),
+      btnPrevMonth: document.getElementById('btnPrevMonth'),
+      btnNextMonth: document.getElementById('btnNextMonth'),
+      journalCalendar: document.getElementById('journalCalendar'),
+      journalStatsHeader: document.getElementById('journalStatsHeader'),
+      journalStackedBar: document.getElementById('journalStackedBar'),
+      journalCatRows: document.getElementById('journalCatRows'),
+      journalHistoryList: document.getElementById('journalHistoryList'),
+      rankContent: document.getElementById('rankContent'),
+      codexProgress: document.getElementById('codexProgress'),
+      codexCards: document.getElementById('codexCards'),
 
       toast: document.getElementById('toast'),
     };
   }
 
+  _init3DWorld() {
+    this.world = new OnionWorld3D(this.el.worldCanvas, () => {});
+    this.world.onFrameOverlay = () => this._syncProjectedLabels();
+
+    const c = this.getActiveContinent();
+    const prog = this.state.continentProgress[c.id] || 0;
+    this.world.loadContinent(c, {
+      progress: prog,
+      sessionStartProgress: prog,
+      travelerCfg: {
+        hatId: this.state.selectedHatId,
+        coatId: this.state.selectedCoatId,
+        buddyId: this.state.selectedBuddyId,
+      },
+      encounters: ENCOUNTERS,
+    });
+    this.world.updateAtmosphere({
+      hour: this.state.hour,
+      season: this.state.season,
+      weather: this.state.weather,
+    });
+  }
+
   _bindEvents() {
-    this.el.btnPlanetView.addEventListener('click', () => this.setViewMode('planet'));
-    this.el.btnContinentView.addEventListener('click', () => this.setViewMode('continent'));
-    this.el.btnQuickEnter.addEventListener('click', () => this.setViewMode('continent'));
+    this.el.btnOpenPlanet.addEventListener('click', () => {
+      if (this.session.active) {
+        this.showToast('请先结束当前漫步，再切换大陆');
+        return;
+      }
+      this._renderPlanetModal();
+      this.openModal('planetModal');
+    });
+
+    this.el.btnCameraMode.addEventListener('click', () => {
+      const next = this.world.cameraMode === 'follow' ? 'island' : 'follow';
+      this.world.setCameraMode(next);
+      this.el.cameraModeIcon.textContent = next === 'follow' ? '🎥' : '🏝️';
+      this.el.cameraModeText.textContent = next === 'follow' ? '跟拍' : '全岛';
+    });
+
+    this.el.btnRecenter.addEventListener('click', () => {
+      this.world.setCameraMode('follow');
+      this.world.snapCameraToTraveler();
+      this.el.cameraModeIcon.textContent = '🎥';
+      this.el.cameraModeText.textContent = '跟拍';
+    });
 
     this.el.sandboxToggle.addEventListener('change', (e) => {
       this.state.sandboxUnlocked = e.target.checked;
       this.saveState();
-      this._renderPlanetPins();
-      this.showToast(
-        this.state.sandboxUnlocked
-          ? '🧪 内部沙盒已开启：全部五大陆与雷暴岛已解锁，随时体验！'
-          : '已切回常规成长解锁模式'
-      );
+      this.showToast(e.target.checked ? '🧪 内部全解锁已开启：五大陆与全装扮已开放' : '已切回常规成长解锁模式');
     });
 
-    this.el.btnZenMode.addEventListener('click', () => this.toggleZenMode(true));
-    this.el.btnExitZen.addEventListener('click', () => this.toggleZenMode(false));
-
-    this.el.btnCollectorPill.addEventListener('click', () => this.openAlbum('stats'));
-    this.el.btnAlbumPill.addEventListener('click', () => this.openAlbum('stats'));
-
-    // Timer Mode switcher
-    document.querySelectorAll('[data-timer-mode]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.state.timerMode = btn.dataset.timerMode;
-        this.saveState();
-        this._renderSetupDock();
-      });
-    });
-
-    // Duration presets
-    this.el.durationPicker.querySelectorAll('.dur-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.state.selectedDurationSec = Number(btn.dataset.seconds);
-        this.saveState();
-        this._renderSetupDock();
-      });
-    });
-
-    // Category pills
-    this.el.categoryPills.querySelectorAll('.cat-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.state.selectedCategory = btn.dataset.cat;
-        this.saveState();
-        this._renderSetupDock();
-      });
-    });
-
-    this.el.goalInput.addEventListener('input', (e) => {
-      this.state.goalText = e.target.value;
-      this.saveState();
-    });
-
-    this.el.btnOpenRoster.addEventListener('click', () => {
-      this._renderRosterModal();
-      this.openModal('rosterModal');
+    this.el.btnOpenWardrobe.addEventListener('click', () => {
+      this._renderWardrobeModal();
+      this.openModal('wardrobeModal');
     });
 
     this.el.btnOpenAtmosphere.addEventListener('click', () => {
@@ -280,75 +315,130 @@ class OnionWalkApp {
       this.openModal('atmosphereModal');
     });
 
-    this.el.btnFocusAudio.addEventListener('click', () => {
-      this._renderAtmosphereModal();
-      this.openModal('atmosphereModal');
+    this.el.btnOpenJournal.addEventListener('click', () => {
+      this._renderJournalModal();
+      this.openModal('journalModal');
     });
 
-    this.el.btnStartFocus.addEventListener('click', () => this.startFocusSession());
-    this.el.btnPauseResume.addEventListener('click', () => this.togglePauseSession());
-    this.el.btnFinishEarly.addEventListener('click', () => this.finishSession(true));
+    this.el.btnOpenPlanner.addEventListener('click', () => {
+      this._renderPlannerModal();
+      this.openModal('plannerModal');
+    });
+
+    this.el.btnFreeRoam.addEventListener('click', () => {
+      this.state.plannedSeconds = 0;
+      this.startFocusSession(true);
+    });
+
+    this.el.btnStartPlanned.addEventListener('click', () => {
+      this.closeModal('plannerModal');
+      this.startFocusSession(this.state.plannedSeconds === 0);
+    });
+
+    this.el.btnPauseResume.addEventListener('click', () => this.togglePause());
+    this.el.btnFinishSession.addEventListener('click', () => this.finishSession(true));
+
+    this.el.btnToggleAudioQuick.addEventListener('click', async () => {
+      await this.sound.toggle();
+      this._renderQuickAudio();
+    });
 
     this.el.loreCloseBtn.addEventListener('click', () => this.el.lorePopover.classList.add('hidden'));
 
-    // Close modal buttons & backdrop clicks
+    // Close modals
     document.querySelectorAll('[data-close]').forEach((btn) => {
       btn.addEventListener('click', () => this.closeModal(btn.dataset.close));
     });
-    document.querySelectorAll('.modal-backdrop').forEach((backdrop) => {
-      backdrop.addEventListener('click', (e) => {
-        if (e.target === backdrop && backdrop.id !== 'settlementModal') {
-          this.closeModal(backdrop.id);
-        }
+    document.querySelectorAll('.modal-backdrop').forEach((bd) => {
+      bd.addEventListener('click', (e) => {
+        if (e.target === bd && bd.id !== 'settlementModal') this.closeModal(bd.id);
       });
+    });
+
+    // Planner inputs
+    this.el.plannerCatSelect.addEventListener('change', (e) => {
+      this.state.selectedCategory = e.target.value;
+      this.saveState();
+    });
+    this.el.plannerGoalInput.addEventListener('input', (e) => {
+      this.state.goalText = e.target.value;
+      this.saveState();
+    });
+    this.el.btnFocusGuard.addEventListener('click', () => {
+      this.state.focusGuard = !this.state.focusGuard;
+      this.saveState();
+      this._renderPlannerGuard();
     });
 
     // Atmosphere controls
-    this.el.timeChips.querySelectorAll('[data-time]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.state.timeSetting = btn.dataset.time;
-        this.saveState();
-        this._applyAtmosphere();
-        this._renderAtmosphereModal();
-      });
-    });
-
-    this.el.weatherChips.querySelectorAll('[data-weather]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.state.weatherSetting = btn.dataset.weather;
-        this._syncWeatherAudioPreset();
-        this.saveState();
-        this._applyAtmosphere();
-        this._renderAtmosphereModal();
-      });
-    });
-
-    this.el.btnToggleSound.addEventListener('click', async () => {
-      const playing = await this.sound.toggle();
+    this.el.hourSlider.addEventListener('input', (e) => {
+      this.state.followRealTime = false;
+      this.state.hour = Number(e.target.value);
+      this.saveState();
+      this._applyAtmosphere();
       this._renderAtmosphereModal();
-      this._renderDockBadges();
-      this.showToast(playing ? '🎧 自然声景已开启' : '🔇 自然声景已静音');
+    });
+    this.el.btnFollowRealTime.addEventListener('click', () => {
+      const now = new Date();
+      this.state.followRealTime = true;
+      this.state.hour = now.getHours() + now.getMinutes() / 60;
+      this.saveState();
+      this._applyAtmosphere();
+      this._renderAtmosphereModal();
     });
 
-    const bindVol = (input, label, track) => {
-      input.addEventListener('input', () => {
-        const pct = Number(input.value);
-        label.textContent = `${pct}%`;
+    this.el.btnMasterAudio.addEventListener('click', async () => {
+      await this.sound.toggle();
+      this._renderAtmosphereModal();
+      this._renderQuickAudio();
+    });
+
+    const bindVol = (inp, lbl, track) => {
+      inp.addEventListener('input', () => {
+        const pct = Number(inp.value);
+        lbl.textContent = `${pct}%`;
         this.sound.setVolume(track, pct / 100);
       });
     };
+    bindVol(this.el.volBirds, this.el.valBirds, 'birds');
     bindVol(this.el.volWater, this.el.valWater, 'water');
-    bindVol(this.el.volRain, this.el.valRain, 'rain');
     bindVol(this.el.volWind, this.el.valWind, 'wind');
+    bindVol(this.el.volRain, this.el.valRain, 'rain');
+    bindVol(this.el.volBell, this.el.valBell, 'bell');
     bindVol(this.el.volChime, this.el.valChime, 'chime');
 
-    // Settlement actions
-    this.el.btnSavePostcard.addEventListener('click', () => this.confirmSavePostcard());
+    // Postcard actions
+    this.el.btnCollectPostcard.addEventListener('click', () => this.collectPostcard());
     this.el.btnDownloadPostcard.addEventListener('click', () => this.downloadPostcardPng());
 
-    // Album tabs
-    document.querySelectorAll('[data-album-tab]').forEach((btn) => {
-      btn.addEventListener('click', () => this.switchAlbumTab(btn.dataset.albumTab));
+    // Journal tabs & month switch
+    document.querySelectorAll('[data-jtab]').forEach((btn) => {
+      btn.addEventListener('click', () => this.switchJournalTab(btn.dataset.jtab));
+    });
+    this.el.btnPrevMonth.addEventListener('click', () => {
+      this.calendarMonth--;
+      if (this.calendarMonth < 0) {
+        this.calendarMonth = 11;
+        this.calendarYear--;
+      }
+      this._renderJournalCalendar();
+    });
+    this.el.btnNextMonth.addEventListener('click', () => {
+      this.calendarMonth++;
+      if (this.calendarMonth > 11) {
+        this.calendarMonth = 0;
+        this.calendarYear++;
+      }
+      this._renderJournalCalendar();
+    });
+
+    // Focus Guard tab-switch detection
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.session.active && this.state.focusGuard) {
+        this.session.distractions++;
+      } else if (!document.hidden && this.session.active && this.state.focusGuard && this.session.distractions > 0) {
+        this.showToast(`🔒 欢迎回来专注！小旅人一直陪着你前行（本次切出 ${this.session.distractions} 次）`);
+      }
     });
   }
 
@@ -368,45 +458,24 @@ class OnionWalkApp {
 
   isContinentUnlocked(c) {
     if (this.state.sandboxUnlocked) return true;
-    const totalMins = Math.floor(this.state.totalFocusSec / 60);
-    if (c.id === 'thunder') {
-      return totalMins >= c.unlockMinutes || this.state.bestSingleSessionSec >= 2700;
-    }
-    return totalMins >= c.unlockMinutes;
-  }
-
-  getEffectiveTime() {
-    if (this.state.timeSetting !== 'auto') return this.state.timeSetting;
-    const h = new Date().getHours();
-    if (h >= 6 && h < 17) return 'day';
-    if (h >= 17 && h < 20) return 'dusk';
-    return 'night';
-  }
-
-  getCollectorTier() {
-    let tier = COLLECTOR_TIERS[0];
-    for (const t of COLLECTOR_TIERS) {
-      if (this.state.totalEnergy >= t.minEnergy) tier = t;
-    }
-    return tier;
-  }
-
-  getStarRank() {
     const mins = Math.floor(this.state.totalFocusSec / 60);
-    let rank = STAR_RANKS[0];
-    for (const r of STAR_RANKS) {
-      if (mins >= r.minMinutes) rank = r;
-    }
-    return rank;
+    if (c.id === 'thunder') return mins >= c.unlockMinutes || this.state.bestSingleSessionSec >= 2700;
+    return mins >= c.unlockMinutes;
+  }
+
+  formatClockHour(h) {
+    const hh = Math.floor(h);
+    const mm = Math.round((h - hh) * 60);
+    const period = hh < 6 ? '凌晨' : hh < 12 ? '上午' : hh < 17 ? '下午' : hh < 19 ? '黄昏' : '夜晚';
+    const dispH = hh > 12 ? hh - 12 : hh === 0 ? 12 : hh;
+    return `${period} ${dispH}:${String(mm).padStart(2, '0')}`;
   }
 
   showToast(msg) {
     this.el.toast.textContent = msg;
     this.el.toast.classList.remove('hidden');
     clearTimeout(this._toastTimer);
-    this._toastTimer = setTimeout(() => {
-      this.el.toast.classList.add('hidden');
-    }, 2600);
+    this._toastTimer = setTimeout(() => this.el.toast.classList.add('hidden'), 2600);
   }
 
   openModal(id) {
@@ -418,495 +487,385 @@ class OnionWalkApp {
     document.getElementById(id)?.classList.add('hidden');
   }
 
-  toggleZenMode(enable) {
-    document.body.classList.toggle('zen-mode', enable);
-    this.el.btnExitZen.classList.toggle('hidden', !enable);
-  }
-
-  setViewMode(mode) {
-    if (this.session.running && mode === 'planet') {
-      this.showToast('专注漫步进行中，可随时查看当前大陆沙盘或先结束本次漫步');
-      return;
-    }
-    this.state.viewMode = mode;
-    this.saveState();
-    this.el.lorePopover.classList.add('hidden');
-    this._renderViewMode();
-  }
-
-  enterContinent(continentId) {
-    const c = CONTINENTS.find((x) => x.id === continentId);
-    if (!c) return;
-    if (!this.isContinentUnlocked(c)) {
-      this.showToast(`🔒 ${c.name}需累计专注 ${c.unlockMinutes} 分钟解锁（也可开启左上角「内部体验：全大陆解锁」）`);
-      return;
-    }
-    this.state.activeContinentId = c.id;
-    this.state.viewMode = 'continent';
-    // Apply continent's signature soundscape balance gently
-    this.sound.applyPreset(c.soundPreset);
-    this.saveState();
-    this._renderAll();
-    this.showToast(`已降落 ${c.name} · 从上次停靠点继续漫步`);
-  }
-
   /* ---------------- Rendering ---------------- */
 
   _renderAll() {
     this.el.sandboxToggle.checked = this.state.sandboxUnlocked;
-    this.el.goalInput.value = this.state.goalText || '';
+    this._renderHeader();
+    this._renderCornerChips();
+    this._renderStopTimeline();
+    this._renderQuickAudio();
     this._applyAtmosphere();
-    this._renderHudStats();
-    this._renderPlanetPins();
-    this._renderContinentStage();
-    this._renderSetupDock();
-    this._renderDockBadges();
-    this._renderViewMode();
   }
 
-  _renderViewMode() {
-    const isPlanet = this.state.viewMode === 'planet';
-    document.body.classList.toggle('mode-planet', isPlanet);
-    document.body.classList.toggle('mode-continent', !isPlanet);
-
-    this.el.planetView.classList.toggle('active', isPlanet);
-    this.el.continentView.classList.toggle('active', !isPlanet);
-
-    this.el.btnPlanetView.classList.toggle('active', isPlanet);
-    this.el.btnPlanetView.setAttribute('aria-selected', String(isPlanet));
-    this.el.btnContinentView.classList.toggle('active', !isPlanet);
-    this.el.btnContinentView.setAttribute('aria-selected', String(!isPlanet));
-
+  _renderHeader() {
     const c = this.getActiveContinent();
-    this.el.activeContinentLabel.textContent = c.name;
+    const wName = WEATHER_OPTIONS.find((w) => w.id === this.state.weather)?.name.replace(/^[^\s]+\s/, '') || '晴';
+    const t = this.getTraveler();
+    const b = this.getBuddy();
+    this.el.mainPlaceSub.textContent = `${c.name} · ${this.formatClockHour(this.state.hour)} · ${wName} · ${t.shortName} & ${b.name}`;
 
-    if (this.session.running) {
-      this.el.planetDockHint.classList.add('hidden');
-      this.el.setupDock.classList.add('hidden');
-      this.el.focusDock.classList.remove('hidden');
-    } else if (isPlanet) {
-      this.el.planetDockHint.classList.remove('hidden');
-      this.el.setupDock.classList.add('hidden');
-      this.el.focusDock.classList.add('hidden');
-      const mins = Math.floor(this.state.totalFocusSec / 60);
-      this.el.planetSummarySub.textContent = `AI「晨」已就绪 · 当前驻留：${c.name} · 累计专注 ${mins} 分钟 · 总里程 ${this.state.totalDistanceKm.toFixed(2)} km`;
+    if (!this.session.active) {
+      if (this.state.plannedSeconds === 0) {
+        this.el.mainTimerText.textContent = '00:00';
+      } else {
+        this.el.mainTimerText.textContent = this._formatClock(this.state.plannedSeconds);
+      }
+      this.el.focusGoalPill.classList.add('hidden');
     } else {
-      this.el.planetDockHint.classList.add('hidden');
-      this.el.setupDock.classList.remove('hidden');
-      this.el.focusDock.classList.add('hidden');
+      this.el.focusGoalPill.classList.remove('hidden');
+      this.el.focusGoalPill.textContent = `${this.state.selectedCategory} · ${this.state.goalText.trim() || `${c.name}漫步中`}`;
     }
   }
 
-  _renderHudStats() {
-    const collector = this.getCollectorTier();
-    const rank = this.getStarRank();
-    this.el.collectorTierText.textContent = collector.shortName;
-    this.el.energyCountText.textContent = `${this.state.totalEnergy} 葱能`;
-    this.el.starRankText.textContent = `星阶·${rank.name}`;
-    this.el.stampCountBadge.textContent = `${this.state.postcards.length} 章`;
+  _renderCornerChips() {
+    const c = this.getActiveContinent();
+    const t = this.getTraveler();
+    const hat = HATS.find((h) => h.id === this.state.selectedHatId) || HATS[0];
+    this.el.btnContinentName.textContent = c.name;
+    this.el.wardrobeChipText.textContent = `${t.shortName} · ${hat.name.slice(0, 4)}`;
+    this.el.journalCountBadge.textContent = String(this.state.postcards.length);
+
+    const wOpt = WEATHER_OPTIONS.find((w) => w.id === this.state.weather) || WEATHER_OPTIONS[0];
+    const isNight = this.state.hour < 6 || this.state.hour >= 19.5;
+    this.el.atmosChipIcon.textContent = isNight ? '🌙' : wOpt.name.split(' ')[0];
   }
 
-  _renderPlanetPins() {
-    this.el.planetPins.innerHTML = '';
-    CONTINENTS.forEach((c) => {
-      const unlocked = this.isContinentUnlocked(c);
-      const isCurrent = c.id === this.state.activeContinentId;
-      const btn = document.createElement('button');
-      btn.className = `continent-pin ${unlocked ? 'unlocked' : 'locked'} ${isCurrent ? 'current' : ''}`;
-      btn.style.left = `${c.planetPin.x}%`;
-      btn.style.top = `${c.planetPin.y}%`;
-      btn.dataset.continentId = c.id;
+  _renderQuickAudio() {
+    this.el.quickAudioIco.textContent = this.sound.isPlaying ? '🔊' : '🔇';
+    this.el.quickAudioTxt.textContent = this.sound.isPlaying ? '声景开' : '静音';
+  }
 
-      const badgeText = !unlocked
-        ? `🔒 ${c.unlockHint}`
-        : isCurrent
-          ? '📍 当前驻留'
-          : c.badge;
+  _renderStopTimeline() {
+    const c = this.getActiveContinent();
+    const prog = ((this.state.continentProgress[c.id] || 0) % 1 + 1) % 1;
+    const currentStopIdx = Math.min(c.stops.length - 1, Math.floor(prog * c.stops.length));
 
-      btn.innerHTML = `
-        <span class="continent-pill">
-          <span>${c.icon} ${c.name}</span>
-          <span class="continent-badge">${badgeText}</span>
-        </span>
-        <span class="continent-stem"></span>
+    let html = `<div class="timeline-track-bg"></div><div class="timeline-track-fill" id="timelineFill" style="width:${(prog * 90).toFixed(1)}%"></div>`;
+    c.stops.forEach((s, idx) => {
+      const cls = idx === currentStopIdx ? 'current reached' : idx < currentStopIdx ? 'reached' : '';
+      html += `
+        <div class="timeline-node ${cls}" data-stop-idx="${idx}" title="点击查看或漫步到 ${s.name}">
+          <span class="timeline-station-label">${s.name}</span>
+          <span class="timeline-dot"></span>
+        </div>
       `;
-      btn.addEventListener('click', () => this.enterContinent(c.id));
-      this.el.planetPins.appendChild(btn);
+    });
+    this.el.stopTimeline.innerHTML = html;
+
+    this.el.stopTimeline.querySelectorAll('.timeline-node').forEach((node) => {
+      node.addEventListener('click', () => {
+        const idx = Number(node.dataset.stopIdx);
+        const stop = c.stops[idx];
+        this._openLandmarkLore(c, stop, idx);
+      });
     });
   }
 
-  _buildSmoothPathD(points) {
-    // Convert percentage waypoints into SVG 1000x562.5 smooth Catmull-Rom cubic curves
-    const pts = points.map((p) => ({ x: p.x * 10, y: p.y * 5.625 }));
-    if (pts.length < 2) return '';
-    let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
-    for (let i = 0; i < pts.length - 1; i++) {
-      const p0 = pts[Math.max(0, i - 1)];
-      const p1 = pts[i];
-      const p2 = pts[i + 1];
-      const p3 = pts[Math.min(pts.length - 1, i + 2)];
-      const cp1x = p1.x + (p2.x - p0.x) / 6;
-      const cp1y = p1.y + (p2.y - p0.y) / 6;
-      const cp2x = p2.x - (p3.x - p1.x) / 6;
-      const cp2y = p2.y - (p3.y - p1.y) / 6;
-      d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+  _syncProjectedLabels() {
+    const anchors = this.world.projectAnchors();
+    const existing = new Map();
+    Array.from(this.el.overlayLabels.children).forEach((el) => existing.set(el.dataset.key, el));
+
+    const activeKeys = new Set();
+    const c = this.getActiveContinent();
+    const prog = this.state.continentProgress[c.id] || 0;
+    const curIdx = Math.min(c.stops.length - 1, Math.floor(prog * c.stops.length));
+
+    // Show clean FocusWalk-style pills only when reasonably inside screen & avoid clutter
+    for (const a of anchors) {
+      if (a.screenX < 36 || a.screenX > window.innerWidth - 36 || a.screenY < 80 || a.screenY > window.innerHeight - 90) {
+        continue;
+      }
+      const key = `${a.type}_${a.id}`;
+      activeKeys.add(key);
+
+      let btn = existing.get(key);
+      if (!btn) {
+        btn = document.createElement('button');
+        btn.className = `proj-pill ${a.type === 'npc' ? 'npc-pill' : ''}`;
+        btn.dataset.key = key;
+        btn.innerHTML = `<span>${a.icon}</span><span>${a.title}</span>`;
+        btn.addEventListener('click', () => {
+          if (a.type === 'landmark') this._openLandmarkLore(c, a.stop, a.stopIdx);
+          else this._openNpcLore(a.enc);
+        });
+        this.el.overlayLabels.appendChild(btn);
+      }
+      if (a.type === 'landmark') {
+        btn.classList.toggle('current-stop', a.stopIdx === curIdx);
+      }
+      btn.style.left = `${a.screenX.toFixed(1)}px`;
+      btn.style.top = `${a.screenY.toFixed(1)}px`;
     }
-    return d;
-  }
 
-  _renderContinentStage() {
-    const c = this.getActiveContinent();
-    this.el.continentImg.src = c.image;
-    this.el.continentImg.alt = `${c.name}微缩沙盘`;
-
-    // Build curved route connecting landmarks
-    const d = this._buildSmoothPathD(c.landmarks);
-    this.el.routeBasePath.setAttribute('d', d);
-    this.el.routeWalkedPath.setAttribute('d', d);
-
-    // Render interactive landmark pins
-    this.el.landmarkPins.innerHTML = '';
-    c.landmarks.forEach((lm, idx) => {
-      const visited = this.state.visitedLandmarks.includes(lm.id);
-      const pin = document.createElement('button');
-      pin.className = `landmark-pin ${visited ? 'visited' : ''}`;
-      pin.style.left = `${lm.x}%`;
-      pin.style.top = `${lm.y}%`;
-      pin.dataset.landmarkId = lm.id;
-      pin.innerHTML = `
-        <span class="landmark-label">
-          <span>${lm.icon}</span>
-          <span>${lm.name}</span>
-        </span>
-        <span class="landmark-dot"></span>
-      `;
-      pin.addEventListener('click', () => this.showLandmarkLore(c, lm, idx));
-      this.el.landmarkPins.appendChild(pin);
+    existing.forEach((el, k) => {
+      if (!activeKeys.has(k)) el.remove();
     });
 
-    // Update traveler avatar & position
-    const traveler = this.getTraveler();
-    const buddy = this.getBuddy();
-    this.el.travelerAvatar.innerHTML = renderTravelerSvg(traveler);
-    this.el.travelerAvatar.style.background = traveler.gradient;
-    this.el.buddyAvatar.textContent = buddy.icon;
-    this.el.travelerBubble.textContent = `${traveler.shortName}：${traveler.quote}`;
-
-    const prog = this.state.continentProgress[c.id] ?? 0.05;
-    this._positionTravelerAtProgress(prog);
+    this.el.btnRecenter.classList.toggle('hidden', !this.world.pannedAway);
   }
 
-  _positionTravelerAtProgress(progress) {
-    const clamped = ((progress % 1) + 1) % 1;
-    const pathEl = this.el.routeBasePath;
-    const totalLen = pathEl.getTotalLength();
-    if (!totalLen) return;
+  _openLandmarkLore(continent, stop, idx) {
+    this.el.loreTag.textContent = `${continent.name} · ${stop.zone}`;
+    this.el.loreTitle.textContent = `${stop.icon} ${stop.name}`;
+    this.el.loreDesc.textContent = stop.lore;
+    this.el.loreSpecies.innerHTML = (stop.species || []).map((s) => `<span class="species-chip">✦ ${s}</span>`).join('');
 
-    const walkedLen = Math.max(8, totalLen * clamped);
-    this.el.routeWalkedPath.style.strokeDasharray = `${walkedLen} ${totalLen}`;
-    this.el.routeWalkedPath.style.strokeDashoffset = '0';
-
-    const pt = pathEl.getPointAtLength(walkedLen);
-    const xPct = pt.x / 10;
-    const yPct = pt.y / 5.625;
-    this.el.travelerMarker.style.left = `${xPct.toFixed(2)}%`;
-    this.el.travelerMarker.style.top = `${yPct.toFixed(2)}%`;
-    this.el.travelerMarker.classList.toggle('edge-left', xPct < 36);
-    this.el.travelerMarker.classList.toggle('edge-right', xPct > 64);
-
-    // Spatial soundscape modulation near water landmarks
-    const c = this.getActiveContinent();
-    const nearest = this._getSegmentInfo(c, clamped);
-    const nearWater = nearest.current.nearWater ? 1.35 : 0.9;
-    this.sound.setProximityBoost(nearWater, 1.0);
-  }
-
-  _getSegmentInfo(continent, progress) {
-    const count = continent.landmarks.length;
-    const scaled = progress * (count - 1);
-    const idx = Math.min(count - 2, Math.floor(scaled));
-    const current = continent.landmarks[Math.min(count - 1, Math.round(scaled))];
-    return {
-      from: continent.landmarks[idx],
-      to: continent.landmarks[idx + 1],
-      current,
-    };
-  }
-
-  showLandmarkLore(continent, lm) {
-    this.el.loreTag.textContent = `${continent.name} · ${lm.zone}`;
-    this.el.loreTitle.textContent = `${lm.icon} ${lm.name}`;
-    this.el.loreDesc.textContent = lm.lore;
-    this.el.loreSpecies.innerHTML = (lm.species || [])
-      .map((s) => `<span class="species-chip">✦ ${s}</span>`)
-      .join('');
+    if (!this.session.active || this.session.isFreeWalk) {
+      this.el.loreActionRow.classList.remove('hidden');
+      this.el.btnWalkToLandmark.onclick = () => {
+        this.el.lorePopover.classList.add('hidden');
+        this._roamToStop(continent, idx);
+      };
+    } else {
+      this.el.loreActionRow.classList.add('hidden');
+    }
     this.el.lorePopover.classList.remove('hidden');
   }
 
-  _renderSetupDock() {
-    document.querySelectorAll('[data-timer-mode]').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.timerMode === this.state.timerMode);
-    });
-    const isCountdown = this.state.timerMode === 'countdown';
-    this.el.durationPicker.classList.toggle('hidden', !isCountdown);
-    this.el.freewalkHint.classList.toggle('hidden', isCountdown);
+  _openNpcLore(enc) {
+    this.el.loreTag.textContent = `街角偶遇 · ${enc.category}`;
+    this.el.loreTitle.textContent = `${enc.icon} ${enc.title}`;
+    this.el.loreDesc.textContent = `${enc.story}「${enc.quote}」`;
+    this.el.loreSpecies.innerHTML = `<span class="species-chip">✨ 触发条件：${enc.hint}</span>`;
+    this.el.loreActionRow.classList.add('hidden');
+    this.el.lorePopover.classList.remove('hidden');
 
-    this.el.durationPicker.querySelectorAll('.dur-btn').forEach((btn) => {
-      btn.classList.toggle('active', Number(btn.dataset.seconds) === this.state.selectedDurationSec);
-    });
-
-    this.el.categoryPills.querySelectorAll('.cat-btn').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.cat === this.state.selectedCategory);
-    });
-  }
-
-  _renderDockBadges() {
-    const t = this.getTraveler();
-    const b = this.getBuddy();
-    this.el.dockTravelerBadge.textContent = `🧑‍🚀 ${t.shortName} + ${b.name}`;
-
-    const effTime = this.getEffectiveTime();
-    const soundTxt = this.sound.isPlaying ? '声景开' : '静音';
-    this.el.dockAtmosBadge.textContent = `${TIME_LABELS[effTime]} · ${WEATHER_LABELS[this.state.weatherSetting]} · ${soundTxt}`;
-    this.el.focusAudioIcon.textContent = this.sound.isPlaying ? '🔊' : '🔇';
-  }
-
-  _renderRosterModal() {
-    this.el.travelerGrid.innerHTML = '';
-    TRAVELERS.forEach((t) => {
-      const card = document.createElement('button');
-      card.className = `roster-card ${t.id === this.state.selectedTravelerId ? 'selected' : ''}`;
-      card.innerHTML = `
-        <div class="roster-top">
-          <div class="roster-ava" style="background:${t.gradient}">${renderTravelerSvg(t)}</div>
-          <div>
-            <div class="roster-name">${t.name}</div>
-            <div class="roster-role">${t.role}</div>
-          </div>
-        </div>
-        <div class="roster-bio">${t.bio}</div>
-      `;
-      card.addEventListener('click', () => {
-        this.state.selectedTravelerId = t.id;
-        this.saveState();
-        this._renderContinentStage();
-        this._renderDockBadges();
-        this._renderRosterModal();
-      });
-      this.el.travelerGrid.appendChild(card);
-    });
-
-    this.el.buddyGrid.innerHTML = '';
-    BUDDIES.forEach((b) => {
-      const card = document.createElement('button');
-      card.className = `roster-card ${b.id === this.state.selectedBuddyId ? 'selected' : ''}`;
-      card.innerHTML = `
-        <div class="roster-top">
-          <div class="roster-ava" style="background:rgba(255,255,255,0.12)">${b.icon}</div>
-          <div>
-            <div class="roster-name">${b.name}</div>
-            <div class="roster-role">${b.origin}</div>
-          </div>
-        </div>
-        <div class="roster-bio">${b.bio}</div>
-      `;
-      card.addEventListener('click', () => {
-        this.state.selectedBuddyId = b.id;
-        this.saveState();
-        this._renderContinentStage();
-        this._renderDockBadges();
-        this._renderRosterModal();
-      });
-      this.el.buddyGrid.appendChild(card);
-    });
-  }
-
-  _renderAtmosphereModal() {
-    this.el.timeChips.querySelectorAll('[data-time]').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.time === this.state.timeSetting);
-    });
-    this.el.weatherChips.querySelectorAll('[data-weather]').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.weather === this.state.weatherSetting);
-    });
-
-    this.el.btnToggleSound.textContent = this.sound.isPlaying ? '🔊 自然声景播放中（点击静音）' : '🔇 点击开启自然声景';
-    this.el.btnToggleSound.classList.toggle('playing', this.sound.isPlaying);
-
-    const syncSlider = (input, label, val) => {
-      const pct = Math.round(val * 100);
-      input.value = String(pct);
-      label.textContent = `${pct}%`;
-    };
-    syncSlider(this.el.volWater, this.el.valWater, this.sound.volumes.water);
-    syncSlider(this.el.volRain, this.el.valRain, this.sound.volumes.rain);
-    syncSlider(this.el.volWind, this.el.valWind, this.sound.volumes.wind);
-    syncSlider(this.el.volChime, this.el.valChime, this.sound.volumes.chime);
-  }
-
-  _syncWeatherAudioPreset() {
-    const w = this.state.weatherSetting;
-    if (w === 'rain') {
-      this.sound.setVolume('rain', 0.65);
-      this.sound.setVolume('wind', 0.35);
-    } else if (w === 'snow') {
-      this.sound.setVolume('rain', 0.2);
-      this.sound.setVolume('wind', 0.52);
-      this.sound.setVolume('chime', 0.45);
-    } else if (w === 'aurora') {
-      this.sound.setVolume('rain', 0.15);
-      this.sound.setVolume('wind', 0.48);
-      this.sound.setVolume('chime', 0.6);
-    } else {
-      const c = this.getActiveContinent();
-      this.sound.applyPreset(c.soundPreset);
+    if (!this.state.unlockedEncounters.includes(enc.id)) {
+      this.state.unlockedEncounters.push(enc.id);
+      this.saveState();
+      this.showToast(`🎉 在街边发现新图鉴：${enc.title}`);
     }
   }
 
-  _applyAtmosphere() {
-    const effTime = this.getEffectiveTime();
-    document.body.classList.remove('time-day', 'time-dusk', 'time-night');
-    document.body.classList.add(`time-${effTime}`);
+  _roamToStop(continent, targetIdx) {
+    clearInterval(this.roamTimer);
+    const targetT = targetIdx / continent.stops.length;
+    const startT = this.state.continentProgress[continent.id] || 0;
+    let delta = targetT - startT;
+    if (delta < 0) delta += 1;
+    if (delta < 0.01) delta = 0.04;
 
-    document.body.classList.remove('weather-clear', 'weather-rain', 'weather-snow', 'weather-aurora');
-    document.body.classList.add(`weather-${this.state.weatherSetting}`);
-
-    this._seedWeatherParticles();
-    this._renderDockBadges();
+    const steps = 40;
+    let step = 0;
+    this.showToast(`🚶 正在沿街漫步前往 ${continent.stops[targetIdx].name}…`);
+    this.roamTimer = setInterval(() => {
+      step++;
+      const cur = (startT + (delta * step) / steps) % 1;
+      this.state.continentProgress[continent.id] = cur;
+      this.world.setTravelerProgress(cur, startT, step < steps);
+      this._renderStopTimeline();
+      if (step >= steps) {
+        clearInterval(this.roamTimer);
+        if (!this.state.visitedStops.includes(continent.stops[targetIdx].id)) {
+          this.state.visitedStops.push(continent.stops[targetIdx].id);
+        }
+        this.saveState();
+      }
+    }, 50);
   }
 
-  /* ---------------- Focus Pomodoro Engine ---------------- */
+  /* ---------------- Pre-Walk Route Planner (zh_04) ---------------- */
 
-  startFocusSession() {
+  _renderPlannerModal() {
+    this.el.plannerCatSelect.value = this.state.selectedCategory;
+    this.el.plannerGoalInput.value = this.state.goalText || '';
+    this._renderPlannerGuard();
+
+    // Render ruler ticks
+    this.el.rulerTrack.innerHTML = '';
+    RULER_STEPS.forEach((st) => {
+      const btn = document.createElement('button');
+      btn.className = `ruler-tick ${st.seconds === this.state.plannedSeconds ? 'active' : ''}`;
+      btn.dataset.seconds = String(st.seconds);
+      btn.innerHTML = `<span class="ruler-tick-bar"></span><span>${st.label}</span>`;
+      btn.addEventListener('click', () => {
+        this.state.plannedSeconds = st.seconds;
+        this.saveState();
+        this._renderPlannerModal();
+      });
+      this.el.rulerTrack.appendChild(btn);
+    });
+
     const c = this.getActiveContinent();
-    const isDemo = this.state.timerMode === 'countdown' && this.state.selectedDurationSec === 15;
+    const startT = this.state.continentProgress[c.id] || 0;
+    const isFree = this.state.plannedSeconds === 0;
+    const isDemo = this.state.plannedSeconds === 15;
+    const estMins = isFree ? 30 : isDemo ? 15 : Math.round(this.state.plannedSeconds / 60);
+    const estKm = Number((estMins * 0.08).toFixed(1));
+    const endT = startT + estKm / c.loopKm;
+
+    if (isFree) {
+      this.el.plannerDurationNum.textContent = '不限';
+      this.el.plannerDurationUnit.textContent = '自由漫步';
+    } else if (isDemo) {
+      this.el.plannerDurationNum.textContent = '15';
+      this.el.plannerDurationUnit.textContent = '秒极速体验';
+    } else {
+      this.el.plannerDurationNum.textContent = String(estMins);
+      this.el.plannerDurationUnit.textContent = '分钟';
+    }
+
+    const startIdx = Math.floor((startT % 1) * c.stops.length);
+    const endIdx = Math.floor((endT % 1) * c.stops.length);
+    this.el.plannerRouteSummary.textContent = `${c.stops[startIdx].name} → ${c.stops[endIdx].name}，${estKm.toFixed(1)} 公里`;
+
+    requestAnimationFrame(() => {
+      drawCartographicMap(this.el.plannerMapCanvas, c, startT, endT, { compact: false });
+    });
+  }
+
+  _renderPlannerGuard() {
+    this.el.btnFocusGuard.classList.toggle('active', this.state.focusGuard);
+    this.el.guardStatusText.textContent = this.state.focusGuard ? '专注守护 · 开' : '专注守护 · 关';
+  }
+
+  /* ---------------- Focus Timer Engine ---------------- */
+
+  startFocusSession(isFreeWalk = false) {
+    clearInterval(this.roamTimer);
+    const c = this.getActiveContinent();
+    const startT = this.state.continentProgress[c.id] || 0;
+    const isDemo = !isFreeWalk && this.state.plannedSeconds === 15;
 
     this.session = {
-      running: true,
+      active: true,
+      isFreeWalk,
       paused: false,
       wasPaused: false,
+      isDemo15s: isDemo,
       startEpochMs: Date.now(),
       accumulatedSec: 0,
-      targetSec: this.state.selectedDurationSec,
-      mode: this.state.timerMode,
-      startProgress: this.state.continentProgress[c.id] ?? 0.05,
-      sessionDistanceKm: 0,
-      isDemo15s: isDemo,
+      targetSec: isFreeWalk ? 0 : this.state.plannedSeconds,
+      startProgress: startT,
+      sessionKm: 0,
+      distractions: 0,
       tickTimer: null,
     };
 
-    document.body.classList.add('is-focusing');
-    this.el.lorePopover.classList.add('hidden');
-    this.el.focusCatTag.textContent = this.state.selectedCategory;
-    this.el.focusGoalText.textContent = this.state.goalText.trim() || `${c.name}专注漫步`;
+    if (this.state.focusGuard && document.documentElement.requestFullscreen) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    }
+
+    this.el.idleActions.classList.add('hidden');
+    this.el.activeActions.classList.remove('hidden');
     this.el.btnPauseResume.textContent = '⏸ 暂停';
+    this.el.lorePopover.classList.add('hidden');
 
-    const t = this.getTraveler();
-    this.el.travelerBubble.textContent = `${t.shortName}正在专心前行…`;
+    if (this.world.cameraMode !== 'follow') {
+      this.world.setCameraMode('follow');
+      this.el.cameraModeIcon.textContent = '🎥';
+      this.el.cameraModeText.textContent = '跟拍';
+    } else {
+      this.world.snapCameraToTraveler();
+    }
 
-    this._renderViewMode();
+    this._renderHeader();
     this._tickSession();
-    this.session.tickTimer = setInterval(() => this._tickSession(), 250);
+    this.session.tickTimer = setInterval(() => this._tickSession(), 200);
   }
 
-  togglePauseSession() {
-    if (!this.session.running) return;
+  togglePause() {
+    if (!this.session.active) return;
     if (!this.session.paused) {
       this.session.accumulatedSec += (Date.now() - this.session.startEpochMs) / 1000;
       this.session.paused = true;
       this.session.wasPaused = true;
-      document.body.classList.remove('is-focusing');
       this.el.btnPauseResume.textContent = '▶ 继续';
-      this.el.travelerBubble.textContent = '原地歇脚中，等你回来继续走~';
+      const c = this.getActiveContinent();
+      this.world.setTravelerProgress(this.state.continentProgress[c.id] || 0, this.session.startProgress, false);
     } else {
       this.session.startEpochMs = Date.now();
       this.session.paused = false;
-      document.body.classList.add('is-focusing');
       this.el.btnPauseResume.textContent = '⏸ 暂停';
-      this.el.travelerBubble.textContent = `${this.getTraveler().shortName}重新出发！`;
     }
   }
 
-  _getElapsedSec() {
-    if (!this.session.running) return 0;
+  _getElapsed() {
+    if (!this.session.active) return 0;
     if (this.session.paused) return this.session.accumulatedSec;
     return this.session.accumulatedSec + (Date.now() - this.session.startEpochMs) / 1000;
   }
 
-  _formatTime(sec) {
+  _formatClock(sec) {
     const s = Math.max(0, Math.ceil(sec));
     const h = Math.floor(s / 3600);
     const m = Math.floor((s % 3600) / 60);
     const r = s % 60;
-    if (h > 0) {
-      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
-    }
+    if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
     return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
   }
 
   _tickSession() {
-    if (!this.session.running) return;
-    const elapsed = this._getElapsedSec();
+    if (!this.session.active) return;
+    const elapsed = this._getElapsed();
     const c = this.getActiveContinent();
 
-    // Calculate virtual walking distance:
-    // Normal: 1 min focus = 0.08 km (25 min = 2.0 km); 15s demo simulates a crisp 1.2 km scenic hop!
-    const distKm = this.session.isDemo15s
-      ? Math.min(1.2, (elapsed / 15) * 1.2)
+    const km = this.session.isDemo15s
+      ? Math.min(1.4, (elapsed / 15) * 1.4)
       : (elapsed / 60) * 0.08;
-    this.session.sessionDistanceKm = distKm;
+    this.session.sessionKm = km;
 
-    const deltaProg = distKm / c.loopKm;
-    const newProg = (this.session.startProgress + deltaProg) % 1;
-    this.state.continentProgress[c.id] = newProg;
-    this._positionTravelerAtProgress(newProg);
+    const curT = (this.session.startProgress + km / c.loopKm) % 1;
+    this.state.continentProgress[c.id] = curT;
+    this.world.setTravelerProgress(curT, this.session.startProgress, !this.session.paused);
 
-    // Update timer & segment text
-    if (this.session.mode === 'countdown') {
+    // Update 3D coordinate spatial audio!
+    this.sound.updateSpatial(this.world.getTravelerPosition(), c.emitters, this.state.weather);
+
+    if (this.session.isFreeWalk) {
+      this.el.mainTimerText.textContent = this._formatClock(elapsed);
+    } else {
       const rem = Math.max(0, this.session.targetSec - elapsed);
-      this.el.focusTimerDisplay.textContent = this._formatTime(rem);
+      this.el.mainTimerText.textContent = this._formatClock(rem);
       if (rem <= 0) {
         this.finishSession(false);
         return;
       }
-    } else {
-      this.el.focusTimerDisplay.textContent = this._formatTime(elapsed);
     }
 
-    const seg = this._getSegmentInfo(c, newProg);
-    this.el.focusRouteLine.textContent = `正从 ${seg.from.name} 走向 ${seg.to.name} · 本次已漫步 ${distKm.toFixed(2)} km`;
+    this._renderStopTimeline();
   }
 
   finishSession(endedEarly) {
-    if (!this.session.running) return;
-    const elapsedSec = this._getElapsedSec();
+    if (!this.session.active) return;
+    const elapsed = this._getElapsed();
     clearInterval(this.session.tickTimer);
-    this.session.running = false;
+    this.session.active = false;
     this.session.paused = false;
-    document.body.classList.remove('is-focusing');
 
-    const c = this.getActiveContinent();
-    const prog = this.state.continentProgress[c.id] ?? 0.1;
-    const seg = this._getSegmentInfo(c, prog);
-
-    // Guilt-free accounting: even short/early stops record truthfully!
-    const creditedMins = this.session.isDemo15s
-      ? Math.max(1, Math.round((elapsedSec / 15) * 15)) // 15s demo credits 15m equivalent for rich stamp preview
-      : Math.max(1, Math.round(elapsedSec / 60));
-    const creditedSec = this.session.isDemo15s ? creditedMins * 60 : Math.max(60, Math.round(elapsedSec));
-    const distKm = Number(Math.max(0.08, this.session.sessionDistanceKm).toFixed(2));
-    const energyEarned = creditedMins * 10;
-
-    // Mark reached landmark visited
-    if (!this.state.visitedLandmarks.includes(seg.current.id)) {
-      this.state.visitedLandmarks.push(seg.current.id);
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
     }
 
-    // Pick condition-matched encounter (teacher or magical species)
-    const effTime = this.getEffectiveTime();
-    const weather = this.state.weatherSetting;
-    const isRareCondition = effTime === 'night' || effTime === 'dusk' || weather !== 'clear';
-    const encounter = this._pickEncounter(c.id, effTime, weather, this.session.wasPaused, creditedMins >= 45);
-    const isNewEncounter = !this.state.unlockedEncounters.includes(encounter.id);
+    const c = this.getActiveContinent();
+    const endT = this.state.continentProgress[c.id] || 0;
+    this.world.setTravelerProgress(endT, this.session.startProgress, false);
+
+    this.el.idleActions.classList.remove('hidden');
+    this.el.activeActions.classList.add('hidden');
+
+    const creditedMins = this.session.isDemo15s
+      ? Math.max(1, Math.round((elapsed / 15) * 15))
+      : Math.max(1, Math.round(elapsed / 60));
+    const creditedSec = this.session.isDemo15s ? creditedMins * 60 : Math.max(60, Math.round(elapsed));
+    const distKm = Number(Math.max(0.1, this.session.sessionKm).toFixed(2));
+    const energy = creditedMins * 10;
+
+    const stopIdx = Math.min(c.stops.length - 1, Math.floor((endT % 1) * c.stops.length));
+    const reachedStop = c.stops[stopIdx];
+    if (!this.state.visitedStops.includes(reachedStop.id)) {
+      this.state.visitedStops.push(reachedStop.id);
+    }
+
+    const isNight = this.state.hour < 6 || this.state.hour >= 19.5;
+    const isDusk = (this.state.hour >= 17 && this.state.hour < 19.5) || (this.state.hour >= 5.5 && this.state.hour < 7);
+    const effTime = isNight ? 'night' : isDusk ? 'dusk' : 'day';
+    const isRare = isNight || isDusk || this.state.weather !== 'clear';
+
+    const encounter = this._pickEncounter(c.id, effTime, this.state.weather, this.session.wasPaused, creditedMins >= 45);
+    const isNewEnc = !this.state.unlockedEncounters.includes(encounter.id);
 
     const now = new Date();
     const dateKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -914,117 +873,91 @@ class OnionWalkApp {
     this.pendingPostcard = {
       id: `pc_${Date.now()}`,
       dateKey,
+      dateDot: dateKey.replace(/-/g, '.'),
       timeStr: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
       continentId: c.id,
       continentName: c.name,
-      continentImage: c.image,
-      landmarkName: seg.current.name,
-      landmarkIcon: seg.current.icon,
+      continentEn: c.enName,
+      stopName: reachedStop.name,
+      stopIcon: reachedStop.icon,
+      stampShape: reachedStop.stampShape || 'circle',
+      stampColor: isRare ? '#b57b16' : (reachedStop.stampColor || '#c43b33'),
       category: this.state.selectedCategory,
-      goal: this.state.goalText.trim() || `${c.name}专注漫步`,
+      goal: this.state.goalText.trim() || `${c.name}漫步`,
       durationMins: creditedMins,
       creditedSec,
       distanceKm: distKm,
-      energyEarned,
+      energyEarned: energy,
       travelerName: this.getTraveler().shortName,
       buddyName: this.getBuddy().name,
-      effTime,
-      weather,
-      isRareStamp: isRareCondition,
+      startT: this.session.startProgress,
+      endT,
+      isRare,
       endedEarly,
-      isDemo15s: this.session.isDemo15s,
-      startProgress: this.session.startProgress,
-      endProgress: prog,
       encounterId: encounter.id,
       encounter,
-      isNewEncounter,
+      isNewEnc,
     };
 
     this.sound.playCompletionChime();
     this._renderSettlementModal(this.pendingPostcard);
     this.openModal('settlementModal');
-    this._renderViewMode();
-    this._renderContinentStage();
+    this._renderHeader();
   }
 
-  _pickEncounter(continentId, effTime, weather, wasPaused, isLongFocus) {
-    // Special easter egg if user paused mid-session (gentle & funny Yan Li cameo)
+  _pickEncounter(continentId, effTime, weather, wasPaused, isLong) {
     if (wasPaused && Math.random() < 0.45) {
-      const yanli = ENCOUNTERS.find((e) => e.id === 'enc_yanli');
-      if (yanli) return yanli;
+      const yl = ENCOUNTERS.find((e) => e.id === 'enc_yanli');
+      if (yl) return yl;
     }
-
-    const candidates = ENCOUNTERS.filter((e) => {
+    const pool = ENCOUNTERS.filter((e) => {
       if (e.continent !== 'any' && e.continent !== continentId) return false;
       if (e.condition === 'night' && effTime !== 'night') return false;
       if (e.condition === 'dusk' && effTime !== 'dusk') return false;
       if (e.condition === 'rain' && weather !== 'rain') return false;
       if (e.condition === 'snow' && weather !== 'snow') return false;
       if (e.condition === 'aurora' && weather !== 'aurora') return false;
-      if (e.condition === 'long_focus' && !isLongFocus) return false;
+      if (e.condition === 'long_focus' && !isLong) return false;
       if (e.condition === 'paused') return false;
       return true;
     });
-
-    // Prefer condition-specific & not-yet-unlocked encounters for delight
-    const specialNew = candidates.filter(
-      (e) => e.condition !== 'any' && !this.state.unlockedEncounters.includes(e.id)
-    );
-    if (specialNew.length) return specialNew[Math.floor(Math.random() * specialNew.length)];
-
-    const anyNew = candidates.filter((e) => !this.state.unlockedEncounters.includes(e.id));
-    if (anyNew.length) return anyNew[Math.floor(Math.random() * anyNew.length)];
-
-    const pool = candidates.length ? candidates : ENCOUNTERS;
-    return pool[Math.floor(Math.random() * pool.length)];
+    const unseen = pool.filter((e) => !this.state.unlockedEncounters.includes(e.id));
+    const list = unseen.length ? unseen : pool.length ? pool : ENCOUNTERS;
+    return list[Math.floor(Math.random() * list.length)];
   }
 
   _renderSettlementModal(pc) {
-    this.el.settlementKicker.textContent = pc.endedEarly
-      ? '✦ 已如实记录本次漫步足迹，AI「晨」已上传葱能（无任何惩罚） ✦'
-      : '✦ 漫步完成！AI「晨」已将本次葱能上传至星球内核 ✦';
-
-    this.el.postcardImg.src = pc.continentImage;
     const c = CONTINENTS.find((x) => x.id === pc.continentId) || CONTINENTS[0];
-    const d = this._buildSmoothPathD(c.landmarks);
-    this.el.postcardTrail.setAttribute('d', d);
-
-    // Position end dot on postcard SVG
-    const tempPath = this.el.routeBasePath;
-    if (tempPath && tempPath.getTotalLength()) {
-      const pt = tempPath.getPointAtLength(tempPath.getTotalLength() * ((pc.endProgress % 1 + 1) % 1));
-      this.el.postcardEndDot.setAttribute('cx', pt.x.toFixed(1));
-      this.el.postcardEndDot.setAttribute('cy', pt.y.toFixed(1));
-    }
-
-    this.el.postcardWeatherBadge.textContent = `${pc.continentName} · ${TIME_LABELS[pc.effTime]} · ${WEATHER_LABELS[pc.weather]}`;
-    this.el.postcardGoal.textContent = `${pc.category} · ${pc.goal}`;
-    this.el.postcardNumbers.textContent = `${pc.durationMins} 分钟 · ${pc.distanceKm.toFixed(2)} km`;
-    this.el.postcardEnergy.textContent = `收集葱能 +${pc.energyEarned} · ${pc.travelerName} & ${pc.buddyName}`;
-    this.el.postcardDate.textContent = `平衡纪元 · ${pc.dateKey} ${pc.timeStr}${pc.isDemo15s ? '（15秒体验模式）' : ''}`;
-
-    this.el.postalStamp.classList.toggle('rare', Boolean(pc.isRareStamp));
-    this.el.stampTop.textContent = pc.isRareStamp ? '稀有天象章' : '洋葱星球';
-    this.el.stampIcon.textContent = pc.landmarkIcon;
-    this.el.stampName.textContent = pc.landmarkName.slice(0, 6);
+    this.el.pcCatLine.textContent = `${pc.category} · ${pc.goal}`;
+    this.el.pcTitleLine.textContent = pc.endedEarly ? `已稳稳专注 ${pc.durationMins} 分钟` : `已专注 ${pc.durationMins} 分钟`;
+    this.el.pcSubLine.textContent = `${pc.continentName} · ${pc.distanceKm} 公里 · 葱能 +${pc.energyEarned}`;
 
     const enc = pc.encounter;
-    this.el.encounterAvatar.textContent = enc.icon;
-    this.el.encounterTag.textContent = `路上偶遇 · ${enc.category}`;
-    this.el.encounterNewBadge.classList.toggle('hidden', !pc.isNewEncounter);
-    this.el.encounterTitle.textContent = enc.title;
-    this.el.encounterStory.textContent = enc.story;
-    this.el.encounterQuote.textContent = enc.quote ? `“${enc.quote}”` : '';
+    this.el.pcEncIcon.textContent = enc.icon;
+    this.el.pcEncTitle.textContent = enc.title;
+    this.el.pcEncNew.classList.toggle('hidden', !pc.isNewEnc);
+    this.el.pcEncStory.textContent = enc.story;
+    this.el.pcEncQuote.textContent = `“${enc.quote}”`;
+
+    requestAnimationFrame(() => {
+      drawCartographicMap(this.el.postcardMapCanvas, c, pc.startT, pc.endT, { compact: false });
+      drawStampCanvas(this.el.postcardStampCanvas, {
+        shape: pc.stampShape,
+        color: pc.stampColor,
+        header: pc.continentEn.split('·')[0].trim(),
+        icon: pc.stopIcon,
+        title: pc.stopName,
+        dateStr: pc.dateDot,
+      });
+    });
   }
 
-  confirmSavePostcard() {
+  collectPostcard() {
     if (!this.pendingPostcard) {
       this.closeModal('settlementModal');
       return;
     }
     const pc = this.pendingPostcard;
-    const prevRank = this.getStarRank().id;
-
     this.state.totalFocusSec += pc.creditedSec;
     this.state.totalDistanceKm = Number((this.state.totalDistanceKm + pc.distanceKm).toFixed(2));
     this.state.totalEnergy += pc.energyEarned;
@@ -1034,366 +967,440 @@ class OnionWalkApp {
     if (!this.state.unlockedEncounters.includes(pc.encounterId)) {
       this.state.unlockedEncounters.push(pc.encounterId);
     }
-
-    // Store slim postcard record
     const { encounter, ...slim } = pc;
     this.state.postcards.unshift(slim);
-    if (this.state.postcards.length > 100) this.state.postcards.pop();
-
     this.pendingPostcard = null;
     this.saveState();
     this.closeModal('settlementModal');
-    this._renderHudStats();
-    this._renderPlanetPins();
-    this._renderContinentStage();
-
-    const newRank = this.getStarRank();
-    if (newRank.id !== prevRank) {
-      this.showToast(`🎉 星阶晋升【${newRank.name}】！明信片与印章已收入册`);
-    } else {
-      this.showToast(`✨ 已收入星阶印章册！葱能 +${pc.energyEarned}`);
-    }
+    this._renderCornerChips();
+    this.showToast(`💮 已收下「${pc.stopName}」明信片！葱能 +${pc.energyEarned}`);
   }
 
   downloadPostcardPng() {
+    const out = document.createElement('canvas');
+    out.width = 920;
+    out.height = 700;
+    const ctx = out.getContext('2d');
+    ctx.fillStyle = '#faf6ed';
+    ctx.fillRect(0, 0, out.width, out.height);
+
+    ctx.drawImage(this.el.postcardMapCanvas, 32, 32, 856, 480);
+    ctx.drawImage(this.el.postcardStampCanvas, 700, 46, 170, 170);
+
     const pc = this.pendingPostcard;
-    if (!pc) return;
-    const canvas = document.createElement('canvas');
-    canvas.width = 1080;
-    canvas.height = 820;
-    const ctx = canvas.getContext('2d');
-
-    // Cream paper card background
-    ctx.fillStyle = '#faf6ec';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    // Subtle paper border
-    ctx.strokeStyle = '#d6cbb8';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(20, 20, canvas.width - 40, canvas.height - 40);
-
-    const img = this.el.postcardImg;
-    if (img && img.complete && img.naturalWidth) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.roundRect(44, 44, 992, 558, 22);
-      ctx.clip();
-      ctx.drawImage(img, 44, 44, 992, 558);
-      ctx.restore();
+    if (pc) {
+      ctx.fillStyle = '#6e6a73';
+      ctx.font = '600 22px -apple-system, "PingFang SC", sans-serif';
+      ctx.fillText(`${pc.category} · ${pc.goal}`, 38, 560);
+      ctx.fillStyle = '#242129';
+      ctx.font = '800 38px -apple-system, "PingFang SC", sans-serif';
+      ctx.fillText(`已专注 ${pc.durationMins} 分钟`, 38, 612);
+      ctx.fillStyle = '#c93d32';
+      ctx.font = '700 22px -apple-system, "PingFang SC", sans-serif';
+      ctx.fillText(`${pc.continentName} · ${pc.distanceKm} 公里 · 葱能 +${pc.energyEarned} · 偶遇 ${pc.encounter.title}`, 38, 656);
     }
-
-    // Footer text
-    ctx.fillStyle = '#64748b';
-    ctx.font = '600 24px -apple-system, "PingFang SC", sans-serif';
-    ctx.fillText(`${pc.continentName} · ${pc.category} · ${pc.goal}`, 52, 652);
-
-    ctx.fillStyle = '#1e293b';
-    ctx.font = '800 42px -apple-system, "PingFang SC", sans-serif';
-    ctx.fillText(`${pc.durationMins} 分钟 · ${pc.distanceKm.toFixed(2)} km`, 52, 706);
-
-    ctx.fillStyle = '#b45309';
-    ctx.font = '700 26px -apple-system, "PingFang SC", sans-serif';
-    ctx.fillText(`葱能 +${pc.energyEarned} · ${pc.travelerName} & ${pc.buddyName} · 偶遇 ${pc.encounter.title}`, 52, 752);
-
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '500 20px -apple-system, "PingFang SC", sans-serif';
-    ctx.fillText(`葱星漫步 OnionWalk · 平衡纪元 ${pc.dateKey} ${pc.timeStr}`, 52, 788);
-
-    // Vermilion or Rare Gold Postal Stamp
-    ctx.save();
-    ctx.translate(935, 700);
-    ctx.rotate(-0.16);
-    const stampColor = pc.isRareStamp ? '#c98a1c' : '#c83e37';
-    ctx.strokeStyle = stampColor;
-    ctx.fillStyle = stampColor;
-    ctx.lineWidth = 5;
-    ctx.setLineDash([10, 6]);
-    ctx.beginPath();
-    ctx.arc(0, 0, 76, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.arc(0, 0, 66, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.textAlign = 'center';
-    ctx.font = '700 18px -apple-system, "PingFang SC", sans-serif';
-    ctx.fillText(pc.isRareStamp ? '稀有天象章' : '洋葱星球', 0, -24);
-    ctx.font = '32px sans-serif';
-    ctx.fillText(pc.landmarkIcon, 0, 12);
-    ctx.font = '800 19px -apple-system, "PingFang SC", sans-serif';
-    ctx.fillText(pc.landmarkName.slice(0, 6), 0, 44);
-    ctx.restore();
 
     const a = document.createElement('a');
-    a.download = `onionwalk-${pc.continentId}-${pc.dateKey}.png`;
-    a.href = canvas.toDataURL('image/png');
+    a.download = `onionwalk-postcard-${Date.now()}.png`;
+    a.href = out.toDataURL('image/png');
     a.click();
-    this.showToast('📥 勘探明信片 PNG 已开始下载');
+    this.showToast('📥 路线明信片 PNG 已导出');
   }
 
-  /* ---------------- Album & Worldview Codex ---------------- */
+  /* ---------------- Planet Sandtable Gallery Modal ---------------- */
 
-  openAlbum(tabName = 'stats') {
-    this._renderAlbum();
-    this.switchAlbumTab(tabName);
-    this.openModal('albumModal');
-  }
+  _renderPlanetModal() {
+    this.el.planetOverlayPins.innerHTML = '';
+    this.el.continentCardsGrid.innerHTML = '';
 
-  switchAlbumTab(tabName) {
-    document.querySelectorAll('[data-album-tab]').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.albumTab === tabName);
-    });
-    document.getElementById('albumTabStats').classList.toggle('active', tabName === 'stats');
-    document.getElementById('albumTabCodex').classList.toggle('active', tabName === 'codex');
-    document.getElementById('albumTabLandmarks').classList.toggle('active', tabName === 'landmarks');
-  }
+    CONTINENTS.forEach((c) => {
+      const unlocked = this.isContinentUnlocked(c);
+      const isCur = c.id === this.state.activeContinentId;
 
-  _renderAlbum() {
-    const totalMins = Math.floor(this.state.totalFocusSec / 60);
-    const now = new Date();
-    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const todayMins = this.state.postcards
-      .filter((p) => p.dateKey === todayKey)
-      .reduce((acc, p) => acc + p.durationMins, 0);
+      const pin = document.createElement('button');
+      pin.className = `planet-map-pin ${isCur ? 'active' : ''}`;
+      pin.style.left = `${c.planetPin.x}%`;
+      pin.style.top = `${c.planetPin.y}%`;
+      pin.textContent = unlocked ? `${c.icon} ${c.name}` : `🔒 ${c.name}`;
+      pin.addEventListener('click', () => this.switchContinent(c.id));
+      this.el.planetOverlayPins.appendChild(pin);
 
-    this.el.albumKpiGrid.innerHTML = `
-      <div class="kpi-card"><div class="kpi-label">今日专注</div><div class="kpi-val">${todayMins} 分钟</div></div>
-      <div class="kpi-card"><div class="kpi-label">累计专注</div><div class="kpi-val">${totalMins} 分钟</div></div>
-      <div class="kpi-card"><div class="kpi-label">勘探总里程</div><div class="kpi-val">${this.state.totalDistanceKm.toFixed(2)} km</div></div>
-      <div class="kpi-card"><div class="kpi-label">明信片印章</div><div class="kpi-val">${this.state.postcards.length} 枚</div></div>
-    `;
-
-    // Progression cards: Collector + Star Rank
-    const col = this.getCollectorTier();
-    const nextCol = COLLECTOR_TIERS[COLLECTOR_TIERS.indexOf(col) + 1];
-    const colPct = nextCol
-      ? Math.min(100, Math.round(((this.state.totalEnergy - col.minEnergy) / (nextCol.minEnergy - col.minEnergy)) * 100))
-      : 100;
-
-    const rank = this.getStarRank();
-    const nextRank = STAR_RANKS[STAR_RANKS.indexOf(rank) + 1];
-    const rankPct = nextRank
-      ? Math.min(100, Math.round(((totalMins - rank.minMinutes) / (nextRank.minMinutes - rank.minMinutes)) * 100))
-      : 100;
-
-    this.el.albumProgressionGrid.innerHTML = `
-      <div class="prog-card">
-        <div class="prog-title">🔋 葱能收集器：${col.name}</div>
-        <div class="prog-desc">${col.desc}（当前 ${this.state.totalEnergy} 葱能${nextCol ? ` / 距 ${nextCol.shortName} 还需 ${nextCol.minEnergy - this.state.totalEnergy}` : ' · 已达顶阶'}）</div>
-        <div class="prog-bar"><div class="prog-bar-fill" style="width:${colPct}%"></div></div>
-      </div>
-      <div class="prog-card">
-        <div class="prog-title">⭐ 星阶工会：${rank.name}（${rank.subtitle}）</div>
-        <div class="prog-desc">${rank.message}</div>
-        <div class="prog-bar"><div class="prog-bar-fill" style="width:${rankPct}%"></div></div>
-      </div>
-    `;
-
-    // Monthly Stamp Calendar
-    const year = now.getFullYear();
-    const month = now.getMonth();
-    const firstDay = new Date(year, month, 1).getDay();
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
-    const stampsByDay = {};
-    this.state.postcards.forEach((p) => {
-      stampsByDay[p.dateKey] = (stampsByDay[p.dateKey] || 0) + 1;
-    });
-
-    let calHtml = ['日', '一', '二', '三', '四', '五', '六'].map((d) => `<div class="cal-head">${d}</div>`).join('');
-    for (let i = 0; i < firstDay; i++) calHtml += `<div></div>`;
-    for (let day = 1; day <= daysInMonth; day++) {
-      const key = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-      const count = stampsByDay[key] || 0;
-      const isToday = key === todayKey;
-      calHtml += `
-        <div class="cal-day ${isToday ? 'today' : ''} ${count ? 'stamped' : ''}">
-          <span>${day}</span>
-          ${count ? `<span style="font-size:10px">💮${count}</span>` : ''}
+      const card = document.createElement('button');
+      card.className = `cont-card ${isCur ? 'active' : ''} ${unlocked ? '' : 'locked'}`;
+      card.innerHTML = `
+        <img src="${c.image}" alt="${c.name}" />
+        <div class="cont-card-body">
+          <div style="font-size:14px;font-weight:700">${c.icon} ${c.name} ${isCur ? '· 当前' : ''}</div>
+          <div style="font-size:11.5px;color:#cbd5e1;margin-top:2px">${unlocked ? c.subtitle : `🔒 需${c.unlockHint}`}</div>
         </div>
       `;
-    }
-    this.el.stampCalendar.innerHTML = calHtml;
+      card.addEventListener('click', () => this.switchContinent(c.id));
+      this.el.continentCardsGrid.appendChild(card);
+    });
+  }
 
-    // History list
-    if (!this.state.postcards.length) {
-      this.el.historyList.innerHTML = `<div class="modal-sub">还没有明信片记录，回到大陆点击「⚡ 15秒体验」或开始专注即可收获第一枚印章！</div>`;
-    } else {
-      this.el.historyList.innerHTML = this.state.postcards
-        .slice(0, 12)
-        .map((p) => {
-          const enc = ENCOUNTERS.find((e) => e.id === p.encounterId);
-          return `
-            <div class="history-item">
-              <div>
-                <div style="font-size:13.5px;font-weight:700">${p.landmarkIcon} ${p.continentName} · ${p.landmarkName}（${p.durationMins}分钟 / ${p.distanceKm}km）</div>
-                <div style="font-size:11.5px;color:#94a3b8;margin-top:2px">${p.dateKey} ${p.timeStr} · ${p.category} · ${p.travelerName} &amp; ${p.buddyName} · 偶遇：${enc ? enc.title : ''}</div>
-              </div>
-              <span class="pill-badge">${p.isRareStamp ? '✨ 稀有章' : '💮 纪念章'}</span>
-            </div>
-          `;
-        })
-        .join('');
+  switchContinent(id) {
+    const c = CONTINENTS.find((x) => x.id === id);
+    if (!c) return;
+    if (!this.isContinentUnlocked(c)) {
+      this.showToast(`🔒 ${c.name}需${c.unlockHint}解锁（可打开左上角「全解锁」立即体验）`);
+      return;
     }
+    this.state.activeContinentId = c.id;
+    this.sound.applyPreset(c.soundPreset);
+    this.saveState();
+    this.closeModal('planetModal');
 
-    // Tab 2: Encounters Codex
-    const unlockedCount = this.state.unlockedEncounters.length;
-    this.el.codexProgressBar.textContent = `已点亮奇遇图鉴：${unlockedCount} / ${ENCOUNTERS.length}（切换不同大陆、时段与天气可邂逅限定名师与神奇物种）`;
-    this.el.codexGrid.innerHTML = ENCOUNTERS.map((e) => {
-      const unlocked = this.state.unlockedEncounters.includes(e.id);
-      return `
-        <div class="codex-card ${unlocked ? '' : 'locked'}">
-          <div class="codex-head">
-            <span class="codex-ico">${unlocked ? e.icon : '❓'}</span>
+    const prog = this.state.continentProgress[c.id] || 0;
+    this.world.loadContinent(c, {
+      progress: prog,
+      sessionStartProgress: prog,
+      travelerCfg: {
+        hatId: this.state.selectedHatId,
+        coatId: this.state.selectedCoatId,
+        buddyId: this.state.selectedBuddyId,
+      },
+      encounters: ENCOUNTERS,
+    });
+    this._renderAll();
+    this.showToast(`🌍 已降落 ${c.name} 3D 微缩街区`);
+  }
+
+  /* ---------------- Wardrobe Modal ---------------- */
+
+  _renderWardrobeModal() {
+    this.el.hatGrid.innerHTML = HATS.map(
+      (h) => `<button class="select-chip ${h.id === this.state.selectedHatId ? 'active' : ''}" data-hat="${h.id}">${h.badge} ${h.name}</button>`
+    ).join('');
+    this.el.hatGrid.querySelectorAll('[data-hat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.state.selectedHatId = btn.dataset.hat;
+        this._syncWardrobe3D();
+      });
+    });
+
+    this.el.coatGrid.innerHTML = COATS.map(
+      (co) => `<button class="select-chip ${co.id === this.state.selectedCoatId ? 'active' : ''}" data-coat="${co.id}"><span class="swatch" style="background:${co.color}"></span>${co.name}</button>`
+    ).join('');
+    this.el.coatGrid.querySelectorAll('[data-coat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.state.selectedCoatId = btn.dataset.coat;
+        this._syncWardrobe3D();
+      });
+    });
+
+    this.el.buddyGrid.innerHTML = BUDDIES.map(
+      (b) => `
+        <button class="dark-card-btn ${b.id === this.state.selectedBuddyId ? 'active' : ''}" data-buddy="${b.id}">
+          <div style="font-size:15px;font-weight:700">${b.icon} ${b.name}</div>
+          <div style="font-size:11px;color:#c4b5fd">${b.origin}</div>
+          <div style="font-size:11px;color:#cbd5e1;margin-top:4px">${b.bio}</div>
+        </button>
+      `
+    ).join('');
+    this.el.buddyGrid.querySelectorAll('[data-buddy]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.state.selectedBuddyId = btn.dataset.buddy;
+        this._syncWardrobe3D();
+      });
+    });
+
+    this.el.travelerGrid.innerHTML = TRAVELERS.map(
+      (t) => `
+        <button class="dark-card-btn ${t.id === this.state.selectedTravelerId ? 'active' : ''}" data-trav="${t.id}">
+          <div style="display:flex;align-items:center;gap:8px">
+            <div style="width:32px;height:32px;border-radius:50%;overflow:hidden;background:${t.gradient}">${renderTravelerSvg(t)}</div>
             <div>
-              <div class="codex-title">${unlocked ? e.title : '未邂逅奇遇'}</div>
-              <div class="codex-sub">${e.category} · ${e.hint}</div>
+              <div style="font-size:13px;font-weight:700">${t.name}</div>
+              <div style="font-size:10.5px;color:#c4b5fd">${t.role}</div>
             </div>
           </div>
-          <div class="codex-body">${unlocked ? `${e.story}${e.quote ? `<br/><em style="color:#fde68a">“${e.quote}”</em>` : ''}` : '漫步满足条件后自动点亮此条洋葱世界观图鉴'}</div>
-        </div>
-      `;
-    }).join('');
-
-    // Tab 3: Landmarks Codex
-    this.el.landmarksCodex.innerHTML = CONTINENTS.map((c) => {
-      const items = c.landmarks
-        .map((lm) => {
-          const visited = this.state.visitedLandmarks.includes(lm.id);
-          return `
-            <div class="codex-card ${visited ? '' : 'locked'}">
-              <div class="codex-head">
-                <span class="codex-ico">${lm.icon}</span>
-                <div>
-                  <div class="codex-title">${lm.name}</div>
-                  <div class="codex-sub">${lm.zone} · ${visited ? '已踏足' : '待探索'}</div>
-                </div>
-              </div>
-              <div class="codex-body">${lm.lore}</div>
-            </div>
-          `;
-        })
-        .join('');
-      return `
-        <div>
-          <div class="landmark-group-title">${c.icon} ${c.name}（${c.subtitle}）</div>
-          <div class="codex-grid">${items}</div>
-        </div>
-      `;
-    }).join('');
+        </button>
+      `
+    ).join('');
+    this.el.travelerGrid.querySelectorAll('[data-trav]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const t = TRAVELERS.find((x) => x.id === btn.dataset.trav);
+        this.state.selectedTravelerId = t.id;
+        if (t.defaultHat) this.state.selectedHatId = t.defaultHat;
+        if (t.defaultCoat) this.state.selectedCoatId = t.defaultCoat;
+        this._syncWardrobe3D();
+      });
+    });
   }
 
-  /* ---------------- 60fps Canvas Weather Particles ---------------- */
-
-  _initWeatherCanvas() {
-    const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      this.weatherCanvas.width = window.innerWidth * dpr;
-      this.weatherCanvas.height = window.innerHeight * dpr;
-      this.weatherCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      this._seedWeatherParticles();
-    };
-    window.addEventListener('resize', resize);
-    resize();
-
-    const loop = (t) => {
-      this._drawWeatherFrame(t);
-      requestAnimationFrame(loop);
-    };
-    requestAnimationFrame(loop);
+  _syncWardrobe3D() {
+    this.saveState();
+    this.world.updateWardrobe({
+      hatId: this.state.selectedHatId,
+      coatId: this.state.selectedCoatId,
+      buddyId: this.state.selectedBuddyId,
+    });
+    this._renderWardrobeModal();
+    this._renderCornerChips();
+    this._renderHeader();
   }
 
-  _seedWeatherParticles() {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    const mode = this.state.weatherSetting;
-    const count = mode === 'rain' ? 110 : mode === 'snow' ? 80 : mode === 'aurora' ? 45 : 22;
-    this.weatherParticles = Array.from({ length: count }, () => ({
-      x: Math.random() * w,
-      y: Math.random() * h,
-      r: mode === 'snow' ? 1.5 + Math.random() * 3.2 : 1 + Math.random() * 2,
-      vx: mode === 'rain' ? -2.2 : (Math.random() - 0.5) * 0.8,
-      vy: mode === 'rain' ? 10 + Math.random() * 7 : mode === 'snow' ? 0.9 + Math.random() * 1.4 : -0.25 - Math.random() * 0.35,
-      alpha: 0.25 + Math.random() * 0.55,
-      phase: Math.random() * Math.PI * 2,
-    }));
-  }
+  /* ---------------- Atmosphere & 6-Track Audio Modal ---------------- */
 
-  _drawWeatherFrame(ts) {
-    const ctx = this.weatherCtx;
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    ctx.clearRect(0, 0, w, h);
+  _renderAtmosphereModal() {
+    this.el.hourSlider.value = String(this.state.hour);
+    this.el.hourReadout.textContent = `${this.formatClockHour(this.state.hour)}${this.state.followRealTime ? ' · 同步现实' : ''}`;
 
-    const mode = this.state.weatherSetting;
+    this.el.seasonChips.innerHTML = SEASONS.map(
+      (s) => `<button class="select-chip ${s.id === this.state.season ? 'active' : ''}" data-season="${s.id}">${s.name}</button>`
+    ).join('');
+    this.el.seasonChips.querySelectorAll('[data-season]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.state.season = b.dataset.season;
+        if (this.state.season === 'winter' && this.state.weather === 'clear') this.state.weather = 'snow';
+        this.saveState();
+        this._applyAtmosphere();
+        this._renderAtmosphereModal();
+      });
+    });
 
-    if (mode === 'aurora') {
-      // Shimmering polar aurora ribbons along the upper sky
-      ctx.save();
-      for (let i = 0; i < 3; i++) {
-        const grad = ctx.createLinearGradient(0, 0, w, h * 0.42);
-        grad.addColorStop(0, 'rgba(52, 211, 153, 0)');
-        grad.addColorStop(0.35, i % 2 === 0 ? 'rgba(52, 211, 153, 0.16)' : 'rgba(139, 92, 246, 0.18)');
-        grad.addColorStop(0.7, 'rgba(56, 189, 248, 0.14)');
-        grad.addColorStop(1, 'rgba(139, 92, 246, 0)');
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        const baseY = 55 + i * 44;
-        ctx.moveTo(0, baseY);
-        for (let x = 0; x <= w; x += 60) {
-          const y = baseY + Math.sin(x * 0.004 + ts * 0.0008 + i * 1.7) * 28;
-          ctx.lineTo(x, y);
+    this.el.weatherChips.innerHTML = WEATHER_OPTIONS.map(
+      (w) => `<button class="select-chip ${w.id === this.state.weather ? 'active' : ''}" data-weather="${w.id}">${w.name}</button>`
+    ).join('');
+    this.el.weatherChips.querySelectorAll('[data-weather]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.state.weather = b.dataset.weather;
+        if (this.state.weather === 'rain') {
+          this.sound.setVolume('rain', 0.65);
+          this.sound.setVolume('birds', 0.0);
+        } else if (this.state.weather === 'snow') {
+          this.sound.setVolume('rain', 0.25);
+          this.sound.setVolume('wind', 0.55);
+        } else if (this.state.weather === 'aurora') {
+          this.sound.setVolume('chime', 0.62);
+          this.sound.setVolume('birds', 0.0);
+        } else {
+          this.sound.applyPreset(this.getActiveContinent().soundPreset);
         }
-        ctx.lineTo(w, baseY + 110);
-        ctx.lineTo(0, baseY + 110);
-        ctx.closePath();
-        ctx.fill();
-      }
-      ctx.restore();
-    }
+        this.saveState();
+        this._applyAtmosphere();
+        this._renderAtmosphereModal();
+      });
+    });
 
-    for (const p of this.weatherParticles) {
-      p.x += p.vx + (mode === 'snow' ? Math.sin(ts * 0.001 + p.phase) * 0.45 : 0);
-      p.y += p.vy;
+    this.el.btnMasterAudio.textContent = this.sound.isPlaying ? '🔊 6轨声景播放中' : '🔇 点击开启声音';
+    this.el.btnMasterAudio.classList.toggle('playing', this.sound.isPlaying);
 
-      if (p.y > h + 10) {
-        p.y = -10;
-        p.x = Math.random() * w;
-      } else if (p.y < -10) {
-        p.y = h + 10;
-        p.x = Math.random() * w;
-      }
-      if (p.x < -10) p.x = w + 10;
-      if (p.x > w + 10) p.x = -10;
+    const setS = (inp, lbl, val) => {
+      const pct = Math.round(val * 100);
+      inp.value = String(pct);
+      lbl.textContent = `${pct}%`;
+    };
+    setS(this.el.volBirds, this.el.valBirds, this.sound.volumes.birds);
+    setS(this.el.volWater, this.el.valWater, this.sound.volumes.water);
+    setS(this.el.volWind, this.el.valWind, this.sound.volumes.wind);
+    setS(this.el.volRain, this.el.valRain, this.sound.volumes.rain);
+    setS(this.el.volBell, this.el.valBell, this.sound.volumes.bell);
+    setS(this.el.volChime, this.el.valChime, this.sound.volumes.chime);
+  }
 
-      if (mode === 'rain') {
-        ctx.strokeStyle = `rgba(191, 219, 254, ${p.alpha * 0.65})`;
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.moveTo(p.x, p.y);
-        ctx.lineTo(p.x - 4, p.y + 16);
-        ctx.stroke();
-      } else if (mode === 'snow') {
-        ctx.fillStyle = `rgba(255, 255, 255, ${p.alpha})`;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-        ctx.fill();
-      } else if (mode === 'aurora') {
-        ctx.fillStyle = `rgba(196, 181, 253, ${p.alpha * (0.5 + 0.5 * Math.sin(ts * 0.003 + p.phase))})`;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.r + 0.6, 0, Math.PI * 2);
-        ctx.fill();
+  _applyAtmosphere() {
+    this.world.updateAtmosphere({
+      hour: this.state.hour,
+      season: this.state.season,
+      weather: this.state.weather,
+    });
+    this.sound.updateSpatial(this.world.getTravelerPosition(), this.getActiveContinent().emitters, this.state.weather);
+    this._renderHeader();
+    this._renderCornerChips();
+  }
+
+  /* ---------------- Traveler's Journal "ONION WALK LOG" (zh_05) ---------------- */
+
+  switchJournalTab(tab) {
+    document.querySelectorAll('[data-jtab]').forEach((b) => b.classList.toggle('active', b.dataset.jtab === tab));
+    document.getElementById('jPaneLog').classList.toggle('active', tab === 'log');
+    document.getElementById('jPaneRank').classList.toggle('active', tab === 'rank');
+    document.getElementById('jPaneCodex').classList.toggle('active', tab === 'codex');
+  }
+
+  _renderJournalModal() {
+    this._renderJournalCalendar();
+    this._renderJournalStats();
+    this._renderRankPane();
+    this._renderCodexPane();
+  }
+
+  _getStampThumbDataUrl(pc) {
+    const key = `${pc.stampShape}_${pc.stampColor}_${pc.stopName}_${pc.dateDot}`;
+    if (this.stampThumbCache[key]) return this.stampThumbCache[key];
+    const cv = document.createElement('canvas');
+    cv.width = 96;
+    cv.height = 96;
+    drawStampCanvas(cv, {
+      shape: pc.stampShape,
+      color: pc.stampColor,
+      header: (pc.continentEn || 'ONION').split('·')[0].trim(),
+      icon: pc.stopIcon,
+      title: pc.stopName,
+      dateStr: pc.dateDot,
+    });
+    const url = cv.toDataURL('image/png');
+    this.stampThumbCache[key] = url;
+    return url;
+  }
+
+  _renderJournalCalendar() {
+    this.el.calMonthTitle.textContent = `${this.calendarMonth + 1} 月`;
+    const first = new Date(this.calendarYear, this.calendarMonth, 1).getDay();
+    const totalDays = new Date(this.calendarYear, this.calendarMonth + 1, 0).getDate();
+    const now = new Date();
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
+    const dayMap = {};
+    this.state.postcards.forEach((pc) => {
+      if (!dayMap[pc.dateKey]) dayMap[pc.dateKey] = pc;
+    });
+
+    // Calculate consecutive streak
+    const uniqueDays = [...new Set(this.state.postcards.map((p) => p.dateKey))].sort().reverse();
+    this.el.journalStreakBadge.textContent = `🔥 连续 ${uniqueDays.length} 天`;
+
+    let html = ['日', '一', '二', '三', '四', '五', '六'].map((d) => `<div class="j-cal-head">${d}</div>`).join('');
+    for (let i = 0; i < first; i++) html += `<div></div>`;
+    for (let d = 1; d <= totalDays; d++) {
+      const k = `${this.calendarYear}-${String(this.calendarMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const pc = dayMap[k];
+      if (pc) {
+        const thumb = this._getStampThumbDataUrl(pc);
+        html += `<button class="j-cal-cell stamped" data-pc-id="${pc.id}" title="${pc.continentName} · ${pc.stopName}"><img class="j-cal-stamp-img" src="${thumb}" alt="印章" /></button>`;
       } else {
-        // Clear: subtle floating sunlit Onion-energy motes
-        ctx.fillStyle = `rgba(254, 240, 138, ${p.alpha * 0.42})`;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-        ctx.fill();
+        html += `<div class="j-cal-cell ${k === todayKey ? 'today' : ''}">${d}</div>`;
       }
     }
+    this.el.journalCalendar.innerHTML = html;
+
+    this.el.journalCalendar.querySelectorAll('[data-pc-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pc = this.state.postcards.find((x) => x.id === btn.dataset.pcId);
+        if (pc) this._reopenPostcard(pc);
+      });
+    });
+  }
+
+  _reopenPostcard(pc) {
+    const enc = ENCOUNTERS.find((e) => e.id === pc.encounterId) || ENCOUNTERS[0];
+    this.pendingPostcard = null;
+    this._renderSettlementModal({ ...pc, encounter: enc, isNewEnc: false });
+    this.openModal('settlementModal');
+  }
+
+  _renderJournalStats() {
+    const monthPrefix = `${this.calendarYear}-${String(this.calendarMonth + 1).padStart(2, '0')}`;
+    const list = this.state.postcards.filter((p) => p.dateKey.startsWith(monthPrefix));
+    const totalMins = list.reduce((a, p) => a + p.durationMins, 0);
+    const hrs = Math.floor(totalMins / 60);
+    const remM = totalMins % 60;
+    const daysSet = new Set(list.map((p) => p.dateKey));
+
+    this.el.journalStatsHeader.innerHTML = `
+      <div><div class="j-kpi-val">${hrs > 0 ? `${hrs} 小时 ${remM} 分` : `${remM} 分钟`}</div><div class="j-kpi-lbl">本月</div></div>
+      <div><div class="j-kpi-val">${list.length}</div><div class="j-kpi-lbl">专注次数</div></div>
+      <div><div class="j-kpi-val">${daysSet.size} 天</div><div class="j-kpi-lbl">专注天数</div></div>
+    `;
+
+    // Multi-color category breakdown
+    const catTotals = {};
+    list.forEach((p) => {
+      if (!catTotals[p.category]) catTotals[p.category] = { mins: 0, count: 0, days: new Set() };
+      catTotals[p.category].mins += p.durationMins;
+      catTotals[p.category].count++;
+      catTotals[p.category].days.add(p.dateKey);
+    });
+
+    const entries = Object.entries(catTotals);
+    this.el.journalStackedBar.innerHTML = entries.length
+      ? entries
+          .map(([cat, v]) => {
+            const pct = totalMins ? (v.mins / totalMins) * 100 : 0;
+            return `<div style="width:${pct}%;background:${CATEGORY_COLORS[cat] || '#6f62ff'}"></div>`;
+          })
+          .join('')
+      : `<div style="width:100%;background:#e7dfd0"></div>`;
+
+    this.el.journalCatRows.innerHTML = entries
+      .map(
+        ([cat, v]) => `
+        <div class="cat-stat-row">
+          <span class="cat-bar-dot" style="background:${CATEGORY_COLORS[cat] || '#6f62ff'}"></span>
+          <span><strong>${cat}</strong> ${v.mins} 分钟</span>
+          <span style="color:#6e6a73">${v.count} 次 · ${v.days.size} 天</span>
+        </div>
+      `
+      )
+      .join('');
+
+    this.el.journalHistoryList.innerHTML = list.length
+      ? list
+          .map(
+            (p) => `
+            <button class="j-hist-item" data-hist-id="${p.id}">
+              <div>
+                <div style="font-size:13.5px;font-weight:800">${p.stopIcon} ${p.stopName}</div>
+                <div style="font-size:11.5px;color:#6e6a73">${p.category} · ${p.continentName} · ${p.dateDot}</div>
+              </div>
+              <strong style="font-size:13px">${p.durationMins} 分钟</strong>
+            </button>
+          `
+          )
+          .join('')
+      : `<div style="font-size:12.5px;color:#6e6a73">本月还没有漫步记录，点击首页「规划路线 · 开始专注」出发吧！</div>`;
+
+    this.el.journalHistoryList.querySelectorAll('[data-hist-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pc = this.state.postcards.find((x) => x.id === btn.dataset.histId);
+        if (pc) this._reopenPostcard(pc);
+      });
+    });
+  }
+
+  _renderRankPane() {
+    let col = COLLECTOR_TIERS[0];
+    for (const t of COLLECTOR_TIERS) if (this.state.totalEnergy >= t.minEnergy) col = t;
+    const nextCol = COLLECTOR_TIERS[COLLECTOR_TIERS.indexOf(col) + 1];
+    const colPct = nextCol ? Math.min(100, Math.round(((this.state.totalEnergy - col.minEnergy) / (nextCol.minEnergy - col.minEnergy)) * 100)) : 100;
+
+    const mins = Math.floor(this.state.totalFocusSec / 60);
+    let rank = STAR_RANKS[0];
+    for (const r of STAR_RANKS) if (mins >= r.minMinutes) rank = r;
+    const nextRank = STAR_RANKS[STAR_RANKS.indexOf(rank) + 1];
+    const rankPct = nextRank ? Math.min(100, Math.round(((mins - rank.minMinutes) / (nextRank.minMinutes - rank.minMinutes)) * 100)) : 100;
+
+    this.el.rankContent.innerHTML = `
+      <div class="cream-prog-box">
+        <div style="font-size:14.5px;font-weight:800">🔋 ${col.name}</div>
+        <div style="font-size:12px;color:#6e6a73;margin-top:3px">${col.desc}（当前 ${this.state.totalEnergy} 葱能${nextCol ? `，距下一阶还需 ${nextCol.minEnergy - this.state.totalEnergy}` : ''}）</div>
+        <div class="cream-bar"><div class="cream-bar-fill" style="width:${colPct}%"></div></div>
+      </div>
+      <div class="cream-prog-box">
+        <div style="font-size:14.5px;font-weight:800">⭐ 星阶工会：${rank.name}（${rank.subtitle}）</div>
+        <div style="font-size:12px;color:#6e6a73;margin-top:3px">${rank.message}</div>
+        <div class="cream-bar"><div class="cream-bar-fill" style="width:${rankPct}%"></div></div>
+      </div>
+    `;
+  }
+
+  _renderCodexPane() {
+    this.el.codexProgress.textContent = `已解锁名师与物种奇遇：${this.state.unlockedEncounters.length} / ${ENCOUNTERS.length}`;
+    this.el.codexCards.innerHTML = ENCOUNTERS.map((e) => {
+      const ok = this.state.unlockedEncounters.includes(e.id);
+      return `
+        <div class="j-codex-card ${ok ? '' : 'locked'}">
+          <div style="font-size:13.5px;font-weight:800">${ok ? e.icon : '❓'} ${ok ? e.title : '待街头偶遇'}</div>
+          <div style="font-size:11px;color:#c93d32;margin:2px 0">${e.hint}</div>
+          <div style="font-size:11.5px;color:#475569">${ok ? e.story : '可在 3D 街道直接点击遇见的老师，或在对应时空条件完成专注解锁。'}</div>
+        </div>
+      `;
+    }).join('');
   }
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  window.__onionWalk = new OnionWalkApp();
+  window.__onionWalk = new OnionWalkV2();
 });
