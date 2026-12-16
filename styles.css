@@ -1252,21 +1252,58 @@ body.focus-immersed .bottom-action-wrap * {
   background: var(--vermilion-dark);
 }
 
-/* Postcard Settlement (zh_03) */
-.postcard-modal-card {
-  width: min(460px, 100%);
-  max-height: 90vh;
-  padding: 14px;
+/* Postcard Settlement (zh_03 1:1 Pure Front + 3D Flip Postal Back) */
+.postcard-flip-scene {
+  width: min(444px, 100%);
+  perspective: 1400px;
+  animation: popIn 0.22s ease;
+}
+
+.postcard-flip-inner {
+  position: relative;
+  width: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.62s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.postcard-flip-inner.is-flipped {
+  transform: rotateY(180deg);
+}
+
+.postcard-face {
+  width: 100%;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  background: #faf7f0;
+  animation: none;
+}
+
+.postcard-front {
+  padding: 0;
+  position: relative;
+  z-index: 2;
+}
+
+.postcard-back {
+  position: absolute;
+  inset: 0;
+  transform: rotateY(180deg);
+  padding: 20px 22px 18px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
   overflow-y: auto;
+  background:
+    radial-gradient(circle at 86% 12%, rgba(201, 61, 50, 0.045), transparent 42%),
+    #faf6ec;
 }
 
 .postcard-map-shell {
   position: relative;
   width: 100%;
-  height: 245px;
-  border-radius: 16px;
+  height: 306px;
   overflow: hidden;
-  border: 1px solid var(--cream-border);
+  border-bottom: 1px solid #e7dfd0;
 }
 
 .postcard-map-canvas {
@@ -1277,84 +1314,162 @@ body.focus-immersed .bottom-action-wrap * {
 
 .postcard-stamp-canvas {
   position: absolute;
-  top: 12px;
-  right: 12px;
-  width: 108px;
-  height: 108px;
+  top: 14px;
+  right: 14px;
+  width: 132px;
+  height: 132px;
   pointer-events: none;
-  animation: stampPop 0.45s cubic-bezier(0.22, 1.4, 0.36, 1);
+  mix-blend-mode: multiply;
+}
+
+.postcard-stamp-canvas.stamp-slam {
+  animation: stampSlam 0.44s cubic-bezier(0.2, 1.35, 0.38, 1) both;
+}
+
+@keyframes stampSlam {
+  0% { opacity: 0; transform: scale(1.85) rotate(-10deg); }
+  68% { opacity: 0.96; transform: scale(0.95) rotate(1.5deg); }
+  100% { opacity: 1; transform: scale(1) rotate(0deg); }
+}
+
+.postcard-front-footer {
+  padding: 16px 22px 18px;
+  background: #faf7f0;
+}
+
+.postcard-meta-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
 }
 
 .postcard-text-area {
-  padding: 14px 6px 10px;
+  min-width: 0;
 }
 
 .pc-cat-line {
-  font-size: 12.5px;
-  color: var(--ink-dim);
+  font-size: 13px;
+  color: #6e6a73;
   font-weight: 600;
 }
 
 .pc-title-line {
-  font-size: 24px;
+  font-size: 26px;
   font-weight: 800;
-  margin: 2px 0;
+  color: #1f1d24;
+  letter-spacing: -0.015em;
+  margin: 3px 0 5px;
+  line-height: 1.15;
+}
+
+.pc-sub-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
 }
 
 .pc-sub-line {
   font-size: 13px;
-  color: var(--ink-dim);
+  color: #7c766d;
   font-weight: 600;
 }
 
-.pc-encounter-box {
-  display: flex;
-  gap: 10px;
-  padding: 11px 12px;
-  border-radius: 14px;
-  background: var(--cream-card);
-  border: 1px solid var(--cream-border);
-  margin-bottom: 14px;
+.pc-energy-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(111, 98, 255, 0.11);
+  color: #5b4df0;
 }
 
-.pc-enc-ico {
-  font-size: 26px;
-  line-height: 1.2;
-}
-
-.pc-enc-head {
-  display: flex;
+.pc-flip-chip {
+  position: relative;
+  flex-shrink: 0;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 13.5px;
+  gap: 7px;
+  padding: 7px 10px;
+  border-radius: 13px;
+  background: #f2ece0;
+  border: 1px dashed #d5cab6;
+  color: #3f3b45;
+  text-align: left;
+  transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.pc-flip-chip:hover {
+  background: #ebe2d2;
+  border-color: rgba(201, 61, 50, 0.45);
+  transform: translateY(-1px);
+}
+
+.pc-flip-ico {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.pc-flip-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.pc-flip-title {
+  font-size: 11px;
   font-weight: 800;
+  color: #b8372c;
+}
+
+.pc-flip-sub {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #6e6a73;
+  max-width: 78px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pc-enc-new {
-  font-size: 10px;
-  padding: 1px 6px;
+  position: absolute;
+  top: -7px;
+  right: -6px;
+  font-size: 9px;
+  font-weight: 800;
+  padding: 1.5px 5.5px;
   border-radius: 999px;
   background: var(--vermilion);
   color: #fff;
+  box-shadow: 0 2px 6px rgba(201, 61, 50, 0.35);
 }
 
-.pc-enc-story {
-  font-size: 12px;
-  line-height: 1.5;
-  color: #475569;
-  margin-top: 3px;
+.pc-icon-btn {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: #f1ebde;
+  border: 1px solid #dfd6c3;
+  font-size: 17px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s ease, transform 0.15s ease;
 }
 
-.pc-enc-quote {
-  font-size: 11.5px;
-  font-style: italic;
-  color: #9a3412;
-  margin-top: 4px;
+.pc-icon-btn:hover {
+  background: #e9e0ce;
+  transform: translateY(-1px);
 }
 
 .postcard-btn-row {
   display: flex;
   gap: 10px;
+  align-items: center;
 }
 
 .cream-ghost-btn {
@@ -1365,6 +1480,162 @@ body.focus-immersed .bottom-action-wrap * {
   color: var(--ink);
   font-size: 13px;
   font-weight: 700;
+  white-space: nowrap;
+}
+
+.cream-ghost-btn:hover {
+  background: #ebe2d2;
+}
+
+/* Back Face Postal Layout */
+.pc-back-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pc-back-kicker {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pc-post-tag {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: #9e9688;
+}
+
+.pc-back-place {
+  font-size: 13px;
+  font-weight: 700;
+  color: #3f3b45;
+}
+
+.pc-postage-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pc-postmark-waves {
+  margin-right: -8px;
+}
+
+.pc-postage-box {
+  width: 64px;
+  padding: 5px 4px;
+  border: 1.5px dashed rgba(196, 59, 51, 0.5);
+  border-radius: 6px;
+  background: rgba(255, 253, 248, 0.9);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+
+.pc-postage-ico {
+  font-size: 16px;
+  line-height: 1.1;
+}
+
+.pc-postage-txt {
+  font-size: 7.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #b8372c;
+}
+
+.pc-postage-date {
+  font-size: 7.5px;
+  font-weight: 600;
+  color: #7c766d;
+}
+
+.pc-back-divider {
+  height: 1px;
+  margin: 12px 0 14px;
+  background: repeating-linear-gradient(to right, #d9cfbc 0, #d9cfbc 5px, transparent 5px, transparent 9px);
+}
+
+.pc-back-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pc-back-enc-head {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.pc-enc-crest {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: #f1e9d8;
+  border: 1.5px solid #dfd3bc;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  flex-shrink: 0;
+}
+
+.pc-back-enc-title {
+  font-size: 15.5px;
+  font-weight: 800;
+  color: #1f1d24;
+}
+
+.pc-back-enc-hint {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #b8372c;
+  margin-top: 2px;
+}
+
+.pc-ruled-note {
+  padding: 14px 14px 12px;
+  border-radius: 14px;
+  background:
+    repeating-linear-gradient(to bottom, transparent 0, transparent 27px, rgba(180, 168, 146, 0.22) 27px, rgba(180, 168, 146, 0.22) 28px),
+    rgba(255, 253, 248, 0.85);
+  border: 1px solid #e6dcc8;
+}
+
+.pc-enc-story {
+  font-size: 13px;
+  line-height: 1.8;
+  color: #3f4654;
+}
+
+.pc-enc-quote {
+  margin-top: 10px;
+  padding-left: 10px;
+  border-left: 2.5px solid rgba(201, 61, 50, 0.6);
+  font-size: 13px;
+  font-weight: 700;
+  font-style: italic;
+  color: #9a3412;
+  line-height: 1.5;
+}
+
+.pc-back-signoff {
+  text-align: right;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #7c766d;
+  margin-top: auto;
+  padding-top: 4px;
+}
+
+.pc-back-actions {
+  margin-top: 14px;
 }
 
 /* Traveler's Journal "ONION WALK LOG" (zh_05) */

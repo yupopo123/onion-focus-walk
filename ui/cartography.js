@@ -620,9 +620,13 @@ export function drawCartographicMap(canvas, continent, startT, endT, opts = {}) 
 
     for (const cPos of candidates) {
       if (cPos.by < 8 || cPos.by + bh > h - 8) continue;
-      // Avoid top-left menu button & top-right close button / stamp corner
+      // Avoid top-left menu button & top-right close button / postcard stamp corner
       if (cPos.bx < 46 && cPos.by < 44) continue;
-      if (cPos.bx + bw > w - 46 && cPos.by < 44) continue;
+      if (opts.reserveStampCorner) {
+        if (cPos.bx + bw > w - 152 && cPos.by < 148) continue;
+      } else if (cPos.bx + bw > w - 46 && cPos.by < 44) {
+        continue;
+      }
 
       const overlaps = placedRects.some(
         (r) =>
@@ -657,24 +661,422 @@ export function drawCartographicMap(canvas, continent, startT, endT, opts = {}) 
   return { stopScreenPts: stopPts };
 }
 
+function hashSeed(str) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h || 1337;
+}
+
+function makeRng(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
 /**
- * Draw FocusWalk-style textured multi-shape commemorative rubber postal stamp
+ * Draw bespoke monochrome linocut / woodblock architectural & scenic line-art
+ * directly in the stamp's ink color — zero multicolor system emojis!
  */
-export function drawStampCanvas(canvas, { shape = 'circle', color = '#c43b33', header = 'ONION PLANET', icon = '🗼', title = '霖泽能源塔', dateStr = '2026.12.16' }) {
-  const size = canvas.width || 160;
+function drawLandmarkLinocut(ctx, kind, r) {
+  const s = r * 0.44;
+  ctx.save();
+  ctx.translate(0, -r * 0.05);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = Math.max(1.4, r * 0.034);
+
+  const wave = (y, w, amp = s * 0.08) => {
+    ctx.beginPath();
+    ctx.moveTo(-w, y);
+    ctx.quadraticCurveTo(-w * 0.5, y - amp, 0, y);
+    ctx.quadraticCurveTo(w * 0.5, y + amp, w, y);
+    ctx.stroke();
+  };
+
+  switch (kind) {
+    case 'spire':
+      // Crystal energy spire + radiating aura & base steps
+      ctx.beginPath();
+      ctx.moveTo(0, -s * 0.95);
+      ctx.lineTo(s * 0.34, 0);
+      ctx.lineTo(s * 0.22, s * 0.52);
+      ctx.lineTo(-s * 0.22, s * 0.52);
+      ctx.lineTo(-s * 0.34, 0);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, -s * 0.95);
+      ctx.lineTo(0, s * 0.52);
+      ctx.moveTo(-s * 0.34, 0);
+      ctx.lineTo(s * 0.34, 0);
+      // Flanking energy fins
+      ctx.moveTo(-s * 0.62, s * 0.52);
+      ctx.quadraticCurveTo(-s * 0.65, -s * 0.15, -s * 0.38, -s * 0.32);
+      ctx.moveTo(s * 0.62, s * 0.52);
+      ctx.quadraticCurveTo(s * 0.65, -s * 0.15, s * 0.38, -s * 0.32);
+      // Base platform
+      ctx.moveTo(-s * 0.78, s * 0.52);
+      ctx.lineTo(s * 0.78, s * 0.52);
+      ctx.moveTo(-s * 0.64, s * 0.72);
+      ctx.lineTo(s * 0.64, s * 0.72);
+      ctx.stroke();
+      break;
+
+    case 'academy':
+      // Classical school pediment, clock gable & 4 columns
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.85, -s * 0.22);
+      ctx.lineTo(0, -s * 0.82);
+      ctx.lineTo(s * 0.85, -s * 0.22);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, -s * 0.44, s * 0.14, 0, Math.PI * 2);
+      ctx.stroke();
+      [-0.56, -0.19, 0.19, 0.56].forEach((k) => {
+        ctx.beginPath();
+        ctx.moveTo(s * k, -s * 0.22);
+        ctx.lineTo(s * k, s * 0.48);
+        ctx.stroke();
+      });
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.85, s * 0.48);
+      ctx.lineTo(s * 0.85, s * 0.48);
+      ctx.moveTo(-s * 0.94, s * 0.68);
+      ctx.lineTo(s * 0.94, s * 0.68);
+      ctx.stroke();
+      break;
+
+    case 'lakePavilion':
+    case 'islandPavilion':
+      // Traditional curved-eaves pavilion over arched bridge & water ripples
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.8, -s * 0.18);
+      ctx.quadraticCurveTo(-s * 0.3, -s * 0.42, 0, -s * 0.76);
+      ctx.quadraticCurveTo(s * 0.3, -s * 0.42, s * 0.8, -s * 0.18);
+      ctx.lineTo(-s * 0.8, -s * 0.18);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.48, -s * 0.18);
+      ctx.lineTo(-s * 0.48, s * 0.34);
+      ctx.moveTo(s * 0.48, -s * 0.18);
+      ctx.lineTo(s * 0.48, s * 0.34);
+      ctx.moveTo(-s * 0.72, s * 0.34);
+      ctx.lineTo(s * 0.72, s * 0.34);
+      ctx.stroke();
+      wave(s * 0.56, s * 0.82);
+      wave(s * 0.76, s * 0.6);
+      break;
+
+    case 'noodlePier':
+      // Hanging lantern + steaming noodle bowl with chopsticks
+      ctx.beginPath();
+      ctx.arc(0, s * 0.12, s * 0.64, 0, Math.PI);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.34, s * 0.76);
+      ctx.lineTo(s * 0.34, s * 0.76);
+      // Chopsticks
+      ctx.moveTo(-s * 0.56, -s * 0.45);
+      ctx.lineTo(s * 0.76, -s * 0.08);
+      ctx.moveTo(-s * 0.42, -s * 0.62);
+      ctx.lineTo(s * 0.78, -s * 0.24);
+      // Steam curls
+      ctx.moveTo(-s * 0.24, -s * 0.12);
+      ctx.quadraticCurveTo(-s * 0.34, -s * 0.35, -s * 0.2, -s * 0.54);
+      ctx.moveTo(s * 0.06, -s * 0.12);
+      ctx.quadraticCurveTo(s * 0.18, -s * 0.35, s * 0.04, -s * 0.64);
+      ctx.stroke();
+      break;
+
+    case 'bridge':
+      // Twin-pylon suspension bridge over waves
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.46, -s * 0.68);
+      ctx.lineTo(-s * 0.46, s * 0.38);
+      ctx.moveTo(s * 0.46, -s * 0.68);
+      ctx.lineTo(s * 0.46, s * 0.38);
+      ctx.moveTo(-s * 0.94, s * 0.24);
+      ctx.lineTo(s * 0.94, s * 0.24);
+      // Cables
+      ctx.moveTo(-s * 0.94, s * 0.12);
+      ctx.quadraticCurveTo(-s * 0.66, -s * 0.05, -s * 0.46, -s * 0.62);
+      ctx.quadraticCurveTo(0, s * 0.16, s * 0.46, -s * 0.62);
+      ctx.quadraticCurveTo(s * 0.66, -s * 0.05, s * 0.94, s * 0.12);
+      ctx.stroke();
+      wave(s * 0.58, s * 0.84);
+      wave(s * 0.78, s * 0.56);
+      break;
+
+    case 'windmill':
+      // Timber windmill tower + 4 lattice sails
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.36, s * 0.68);
+      ctx.lineTo(-s * 0.22, -s * 0.22);
+      ctx.lineTo(0, -s * 0.44);
+      ctx.lineTo(s * 0.22, -s * 0.22);
+      ctx.lineTo(s * 0.36, s * 0.68);
+      ctx.closePath();
+      ctx.stroke();
+      // 4 sails angled 45 deg
+      for (let a = 0; a < 4; a++) {
+        const ang = Math.PI / 4 + (a * Math.PI) / 2;
+        const dx = Math.cos(ang) * s * 0.74;
+        const dy = Math.sin(ang) * s * 0.74;
+        ctx.beginPath();
+        ctx.moveTo(0, -s * 0.18);
+        ctx.lineTo(dx, -s * 0.18 + dy);
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.82, s * 0.68);
+      ctx.lineTo(s * 0.82, s * 0.68);
+      ctx.stroke();
+      break;
+
+    case 'sailHarbor':
+    case 'airshipDock':
+      // Twin-sail vessel / shuttlecraft over harbor wave
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.06, -s * 0.78);
+      ctx.lineTo(-s * 0.06, s * 0.28);
+      ctx.moveTo(-s * 0.06, -s * 0.72);
+      ctx.lineTo(s * 0.56, s * 0.18);
+      ctx.lineTo(-s * 0.06, s * 0.18);
+      ctx.moveTo(-s * 0.14, -s * 0.56);
+      ctx.lineTo(-s * 0.62, s * 0.16);
+      ctx.lineTo(-s * 0.14, s * 0.16);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.72, s * 0.28);
+      ctx.lineTo(s * 0.74, s * 0.28);
+      ctx.lineTo(s * 0.52, s * 0.54);
+      ctx.lineTo(-s * 0.54, s * 0.54);
+      ctx.closePath();
+      ctx.stroke();
+      wave(s * 0.74, s * 0.84);
+      break;
+
+    case 'whaleCliff':
+      // Coastal lighthouse on cliff + breaching whale fluke
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.62, s * 0.56);
+      ctx.lineTo(-s * 0.52, -s * 0.58);
+      ctx.lineTo(-s * 0.30, -s * 0.58);
+      ctx.lineTo(-s * 0.20, s * 0.56);
+      ctx.moveTo(-s * 0.56, -s * 0.58);
+      ctx.lineTo(-s * 0.41, -s * 0.80);
+      ctx.lineTo(-s * 0.26, -s * 0.58);
+      // Whale tail fluke rising right
+      ctx.moveTo(s * 0.36, s * 0.48);
+      ctx.quadraticCurveTo(s * 0.36, 0, s * 0.08, -s * 0.18);
+      ctx.quadraticCurveTo(s * 0.36, -s * 0.08, s * 0.46, -s * 0.32);
+      ctx.quadraticCurveTo(s * 0.56, -s * 0.08, s * 0.84, -s * 0.18);
+      ctx.quadraticCurveTo(s * 0.54, 0, s * 0.54, s * 0.48);
+      ctx.stroke();
+      wave(s * 0.64, s * 0.86);
+      break;
+
+    case 'terrace':
+    case 'pasture':
+    case 'snowPasture':
+      // Sweeping contoured hills + rising sun
+      ctx.beginPath();
+      ctx.arc(0, -s * 0.38, s * 0.22, Math.PI, 0);
+      ctx.stroke();
+      [0.0, 0.24, 0.48, 0.72].forEach((yy, i) => {
+        ctx.beginPath();
+        ctx.moveTo(-s * 0.84, s * yy);
+        ctx.quadraticCurveTo(i % 2 ? s * 0.15 : -s * 0.15, s * (yy - 0.22), s * 0.84, s * yy);
+        ctx.stroke();
+      });
+      break;
+
+    case 'seawall':
+      // Curved stone seawall battlement & watchtower over waves
+      ctx.beginPath();
+      ctx.strokeRect(-s * 0.72, -s * 0.52, s * 0.42, s * 0.96);
+      ctx.moveTo(-s * 0.76, -s * 0.52);
+      ctx.lineTo(-s * 0.26, -s * 0.52);
+      ctx.moveTo(-s * 0.30, -s * 0.08);
+      ctx.quadraticCurveTo(s * 0.26, -s * 0.02, s * 0.80, s * 0.22);
+      ctx.moveTo(-s * 0.30, s * 0.44);
+      ctx.quadraticCurveTo(s * 0.26, s * 0.42, s * 0.80, s * 0.44);
+      ctx.stroke();
+      wave(s * 0.68, s * 0.86);
+      break;
+
+    case 'volcano':
+    case 'stormBeacon':
+      // Volcano peak + lava/lightning plume
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.86, s * 0.66);
+      ctx.lineTo(-s * 0.26, -s * 0.26);
+      ctx.lineTo(s * 0.26, -s * 0.26);
+      ctx.lineTo(s * 0.86, s * 0.66);
+      ctx.closePath();
+      ctx.stroke();
+      // Rising lightning / plume
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.08, -s * 0.36);
+      ctx.lineTo(s * 0.12, -s * 0.60);
+      ctx.lineTo(-s * 0.06, -s * 0.60);
+      ctx.lineTo(s * 0.16, -s * 0.88);
+      ctx.stroke();
+      break;
+
+    case 'snowCamp':
+      // Cozy A-frame snow cabin + pine tree
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.74, s * 0.12);
+      ctx.lineTo(-s * 0.24, -s * 0.56);
+      ctx.lineTo(s * 0.26, s * 0.12);
+      ctx.moveTo(-s * 0.58, s * 0.12);
+      ctx.lineTo(-s * 0.58, s * 0.64);
+      ctx.lineTo(s * 0.10, s * 0.64);
+      ctx.lineTo(s * 0.10, s * 0.12);
+      // Pine tree right
+      ctx.moveTo(s * 0.56, -s * 0.52);
+      ctx.lineTo(s * 0.32, s * 0.16);
+      ctx.lineTo(s * 0.80, s * 0.16);
+      ctx.closePath();
+      ctx.moveTo(s * 0.56, s * 0.16);
+      ctx.lineTo(s * 0.56, s * 0.64);
+      ctx.moveTo(-s * 0.84, s * 0.64);
+      ctx.lineTo(s * 0.84, s * 0.64);
+      ctx.stroke();
+      break;
+
+    case 'observatory':
+      // Observatory dome + armillary rings & aurora arcs
+      ctx.beginPath();
+      ctx.arc(0, s * 0.24, s * 0.50, Math.PI, 0);
+      ctx.lineTo(s * 0.62, s * 0.66);
+      ctx.lineTo(-s * 0.62, s * 0.66);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, -s * 0.44, s * 0.26, 0, Math.PI * 2);
+      ctx.moveTo(-s * 0.40, -s * 0.44);
+      ctx.lineTo(s * 0.40, -s * 0.44);
+      ctx.moveTo(0, -s * 0.78);
+      ctx.lineTo(0, -s * 0.10);
+      ctx.stroke();
+      break;
+
+    case 'melonValley':
+    case 'crystalCave':
+    case 'stormCrystals':
+    case 'echoPillars':
+      // Cluster of faceted crystal prisms
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.24, s * 0.66);
+      ctx.lineTo(-s * 0.24, -s * 0.42);
+      ctx.lineTo(0, -s * 0.82);
+      ctx.lineTo(s * 0.24, -s * 0.42);
+      ctx.lineTo(s * 0.24, s * 0.66);
+      ctx.moveTo(0, -s * 0.82);
+      ctx.lineTo(0, s * 0.66);
+      // Left & right side crystals
+      ctx.moveTo(-s * 0.62, s * 0.66);
+      ctx.lineTo(-s * 0.58, -s * 0.08);
+      ctx.lineTo(-s * 0.40, -s * 0.34);
+      ctx.lineTo(-s * 0.24, -s * 0.08);
+      ctx.moveTo(s * 0.62, s * 0.66);
+      ctx.lineTo(s * 0.58, -s * 0.04);
+      ctx.lineTo(s * 0.42, -s * 0.28);
+      ctx.lineTo(s * 0.24, -s * 0.04);
+      ctx.moveTo(-s * 0.78, s * 0.66);
+      ctx.lineTo(s * 0.78, s * 0.66);
+      ctx.stroke();
+      break;
+
+    case 'beach':
+    case 'oasis':
+    case 'crocDune':
+      // Palm tree / dune waves & sun
+      ctx.beginPath();
+      ctx.arc(s * 0.48, -s * 0.46, s * 0.20, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.20, s * 0.56);
+      ctx.quadraticCurveTo(-s * 0.14, 0, -s * 0.26, -s * 0.42);
+      ctx.moveTo(-s * 0.26, -s * 0.42);
+      ctx.quadraticCurveTo(-s * 0.66, -s * 0.58, -s * 0.78, -s * 0.24);
+      ctx.moveTo(-s * 0.26, -s * 0.42);
+      ctx.quadraticCurveTo(s * 0.12, -s * 0.68, s * 0.24, -s * 0.28);
+      ctx.moveTo(-s * 0.26, -s * 0.42);
+      ctx.quadraticCurveTo(-s * 0.44, -s * 0.82, -s * 0.08, -s * 0.74);
+      ctx.stroke();
+      wave(s * 0.56, s * 0.84);
+      wave(s * 0.76, s * 0.62);
+      break;
+
+    case 'mountain':
+    case 'park':
+    case 'purpleForest':
+    case 'mangrove':
+    default:
+      // Twin mountain peaks & pine woodland silhouette
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.86, s * 0.62);
+      ctx.lineTo(-s * 0.26, -s * 0.68);
+      ctx.lineTo(s * 0.16, s * 0.26);
+      ctx.moveTo(-s * 0.04, -s * 0.08);
+      ctx.lineTo(s * 0.38, -s * 0.54);
+      ctx.lineTo(s * 0.86, s * 0.62);
+      ctx.moveTo(-s * 0.86, s * 0.62);
+      ctx.lineTo(s * 0.86, s * 0.62);
+      // Snow cap lines
+      ctx.moveTo(-s * 0.44, -s * 0.30);
+      ctx.lineTo(-s * 0.26, -s * 0.18);
+      ctx.lineTo(-s * 0.10, -s * 0.30);
+      ctx.stroke();
+      break;
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Draw FocusWalk-style (`zh_03` & `zh_05`) textured monochrome woodblock commemorative rubber stamp
+ */
+export function drawStampCanvas(
+  canvas,
+  {
+    shape = 'circle',
+    color = '#c43b33',
+    header = 'ONION PLANET',
+    kind = 'spire',
+    title = '霖泽能源塔',
+    dateStr = '2026.12.16',
+    isRare = false,
+  }
+) {
+  const size = canvas.width || 240;
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, size, size);
 
   const cx = size / 2;
   const cy = size / 2;
-  const r = size * 0.41;
+  const r = size * 0.42;
 
   ctx.save();
   ctx.translate(cx, cy);
-  ctx.rotate(-0.14);
+  const seed = hashSeed(`${title}_${dateStr}_${shape}`);
+  const rng = makeRng(seed);
+  const tilt = shape === 'rect' ? 0.10 : shape === 'octagon' ? -0.09 : -0.13;
+  ctx.rotate(tilt);
+
   ctx.strokeStyle = color;
   ctx.fillStyle = color;
-  ctx.globalAlpha = 0.88;
+  ctx.globalAlpha = 0.86;
 
   const drawPolygon = (sides, radius, rot = 0) => {
     ctx.beginPath();
@@ -688,44 +1090,117 @@ export function drawStampCanvas(canvas, { shape = 'circle', color = '#c43b33', h
     ctx.closePath();
   };
 
+  // Subtle translucent paper-tint wash inside stamp so it reads cleanly over bright map lines
+  ctx.save();
+  ctx.globalAlpha = 0.08;
   if (shape === 'rect') {
-    const rw = r * 1.95;
-    const rh = r * 1.55;
-    ctx.lineWidth = size * 0.025;
-    ctx.strokeRect(-rw / 2, -rh / 2, rw, rh);
-    ctx.lineWidth = size * 0.012;
-    ctx.strokeRect(-rw / 2 + 5, -rh / 2 + 5, rw - 10, rh - 10);
+    const rw = r * 1.92;
+    const rh = r * 1.66;
+    ctx.beginPath();
+    ctx.roundRect(-rw / 2, -rh / 2, rw, rh, size * 0.045);
+    ctx.fill();
   } else if (shape === 'octagon') {
-    ctx.lineWidth = size * 0.026;
+    drawPolygon(8, r, Math.PI / 8);
+    ctx.fill();
+  } else {
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Outer + inner classic postal stamp borders
+  if (shape === 'rect') {
+    const rw = r * 1.92;
+    const rh = r * 1.66;
+    const rad = size * 0.045;
+    ctx.lineWidth = Math.max(2, size * 0.022);
+    ctx.beginPath();
+    ctx.roundRect(-rw / 2, -rh / 2, rw, rh, rad);
+    ctx.stroke();
+
+    ctx.lineWidth = Math.max(1, size * 0.009);
+    const ins = size * 0.03;
+    ctx.beginPath();
+    ctx.roundRect(-rw / 2 + ins, -rh / 2 + ins, rw - ins * 2, rh - ins * 2, rad * 0.65);
+    ctx.stroke();
+
+    // Subtle horizontal header/footer rule lines (zh_03 Higashiyama Kyoto stamp style!)
+    ctx.beginPath();
+    ctx.moveTo(-rw / 2 + ins * 1.8, -rh * 0.28);
+    ctx.lineTo(rw / 2 - ins * 1.8, -rh * 0.28);
+    ctx.moveTo(-rw / 2 + ins * 1.8, rh * 0.22);
+    ctx.lineTo(rw / 2 - ins * 1.8, rh * 0.22);
+    ctx.stroke();
+  } else if (shape === 'octagon') {
+    ctx.lineWidth = Math.max(2, size * 0.022);
     drawPolygon(8, r, Math.PI / 8);
     ctx.stroke();
-    ctx.lineWidth = size * 0.012;
-    drawPolygon(8, r * 0.86, Math.PI / 8);
+    ctx.lineWidth = Math.max(1, size * 0.009);
+    drawPolygon(8, r * 0.87, Math.PI / 8);
     ctx.stroke();
   } else {
-    ctx.lineWidth = size * 0.026;
+    ctx.lineWidth = Math.max(2, size * 0.022);
     ctx.beginPath();
     ctx.arc(0, 0, r, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.lineWidth = size * 0.012;
+    ctx.lineWidth = Math.max(1, size * 0.009);
     ctx.beginPath();
-    ctx.arc(0, 0, r * 0.86, 0, Math.PI * 2);
+    ctx.arc(0, 0, r * 0.87, 0, Math.PI * 2);
     ctx.stroke();
+    // Delicate postal ring dots
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * r * 0.935, Math.sin(a) * r * 0.935, Math.max(0.8, size * 0.0055), 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
+  // Header typography
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = `700 ${Math.round(size * 0.075)}px -apple-system, sans-serif`;
-  ctx.fillText(header.slice(0, 12), 0, -r * 0.54);
+  const hdrTxt = (isRare ? `✦ ${header.slice(0, 10)} ✦` : header.slice(0, 14)).toUpperCase();
+  ctx.font = `700 ${Math.round(size * 0.058)}px -apple-system, "SF Pro Text", sans-serif`;
+  ctx.fillText(hdrTxt, 0, shape === 'rect' ? -r * 0.62 : -r * 0.59);
 
-  ctx.font = `${Math.round(size * 0.25)}px sans-serif`;
-  ctx.fillText(icon, 0, -r * 0.04);
+  // Centerpiece monochrome woodblock architectural illustration
+  drawLandmarkLinocut(ctx, kind, r * 0.92);
 
-  ctx.font = `800 ${Math.round(size * 0.11)}px -apple-system, "PingFang SC", sans-serif`;
-  ctx.fillText(title.slice(0, 6), 0, r * 0.36);
+  // Chinese landmark title + date
+  ctx.font = `800 ${Math.round(size * 0.102)}px "Songti SC", "STSong", "PingFang SC", serif`;
+  ctx.fillText(title.slice(0, 6), 0, shape === 'rect' ? r * 0.42 : r * 0.40);
 
-  ctx.font = `600 ${Math.round(size * 0.068)}px -apple-system, sans-serif`;
-  ctx.fillText(dateStr, 0, r * 0.62);
+  ctx.font = `600 ${Math.round(size * 0.058)}px ui-monospace, SFMono-Regular, Menlo, sans-serif`;
+  ctx.fillText(dateStr, 0, shape === 'rect' ? r * 0.65 : r * 0.62);
 
+  ctx.restore();
+
+  // Authentic weathered hand-pressed rubber-ink texture (deterministic speckle grain)
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-out';
+  const grainCount = Math.round(size * 0.95);
+  for (let i = 0; i < grainCount; i++) {
+    const gx = rng() * size;
+    const gy = rng() * size;
+    const gr = 0.6 + rng() * (size * 0.009);
+    ctx.globalAlpha = 0.18 + rng() * 0.38;
+    ctx.beginPath();
+    ctx.arc(gx, gy, gr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Subtle dry-ink paper fiber lines
+  ctx.lineWidth = Math.max(0.7, size * 0.005);
+  for (let i = 0; i < 7; i++) {
+    const x1 = rng() * size;
+    const y1 = rng() * size;
+    const len = size * (0.08 + rng() * 0.16);
+    const ang = -0.3 + rng() * 0.6;
+    ctx.globalAlpha = 0.22;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x1 + Math.cos(ang) * len, y1 + Math.sin(ang) * len);
+    ctx.stroke();
+  }
   ctx.restore();
 }

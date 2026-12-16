@@ -135,6 +135,7 @@ class OnionWalkV2 {
     this.calendarYear = new Date().getFullYear();
     this.calendarMonth = new Date().getMonth();
     this.pendingPostcard = null;
+    this.activeViewedPostcard = null;
     this.stampThumbCache = {};
     this._plannerHitStops = [];
     this._customCatColor = CUSTOM_CAT_SWATCHES[0];
@@ -255,13 +256,24 @@ class OnionWalkV2 {
       valBell: document.getElementById('valBell'),
       valChime: document.getElementById('valChime'),
 
-      // Settlement Postcard
+      // Settlement Postcard (3D Flip Front & Back)
       settlementModal: document.getElementById('settlementModal'),
+      postcardFlipInner: document.getElementById('postcardFlipInner'),
       postcardMapCanvas: document.getElementById('postcardMapCanvas'),
       postcardStampCanvas: document.getElementById('postcardStampCanvas'),
       pcCatLine: document.getElementById('pcCatLine'),
       pcTitleLine: document.getElementById('pcTitleLine'),
       pcSubLine: document.getElementById('pcSubLine'),
+      pcEnergyPill: document.getElementById('pcEnergyPill'),
+      btnFlipToBack: document.getElementById('btnFlipToBack'),
+      btnFlipToFront: document.getElementById('btnFlipToFront'),
+      pcFrontEncIco: document.getElementById('pcFrontEncIco'),
+      pcFrontEncName: document.getElementById('pcFrontEncName'),
+      pcBackPlace: document.getElementById('pcBackPlace'),
+      pcBackContinentIco: document.getElementById('pcBackContinentIco'),
+      pcBackDate: document.getElementById('pcBackDate'),
+      pcBackHint: document.getElementById('pcBackHint'),
+      pcBackSignoff: document.getElementById('pcBackSignoff'),
       pcEncIcon: document.getElementById('pcEncIcon'),
       pcEncTitle: document.getElementById('pcEncTitle'),
       pcEncNew: document.getElementById('pcEncNew'),
@@ -269,6 +281,7 @@ class OnionWalkV2 {
       pcEncQuote: document.getElementById('pcEncQuote'),
       btnDownloadPostcard: document.getElementById('btnDownloadPostcard'),
       btnCollectPostcard: document.getElementById('btnCollectPostcard'),
+      btnCollectPostcardBack: document.getElementById('btnCollectPostcardBack'),
 
       // Journal
       journalModal: document.getElementById('journalModal'),
@@ -542,9 +555,16 @@ class OnionWalkV2 {
     bindVol(this.el.volBell, this.el.valBell, 'bell');
     bindVol(this.el.volChime, this.el.valChime, 'chime');
 
-    // Postcard actions
+    // Postcard actions & 3D flip
     this.el.btnCollectPostcard.addEventListener('click', () => this.collectPostcard());
+    this.el.btnCollectPostcardBack.addEventListener('click', () => this.collectPostcard());
     this.el.btnDownloadPostcard.addEventListener('click', () => this.downloadPostcardPng());
+    this.el.btnFlipToBack.addEventListener('click', () => {
+      this.el.postcardFlipInner.classList.add('is-flipped');
+    });
+    this.el.btnFlipToFront.addEventListener('click', () => {
+      this.el.postcardFlipInner.classList.remove('is-flipped');
+    });
 
     // Journal tabs & month switch
     document.querySelectorAll('[data-jtab]').forEach((btn) => {
@@ -1352,6 +1372,7 @@ class OnionWalkV2 {
       continentEn: c.enName,
       stopName: reachedStop.name,
       stopIcon: reachedStop.icon,
+      stopKind: reachedStop.kind || 'spire',
       stampShape: reachedStop.stampShape || 'circle',
       stampColor: isRare ? '#b57b16' : (reachedStop.stampColor || '#c43b33'),
       category: this.state.selectedCategory,
@@ -1372,7 +1393,7 @@ class OnionWalkV2 {
     };
 
     this.sound.playCompletionChime();
-    this._renderSettlementModal(this.pendingPostcard);
+    this._renderSettlementModal(this.pendingPostcard, { animateStamp: true });
     this.openModal('settlementModal');
     this._renderHeader();
   }
@@ -1398,31 +1419,70 @@ class OnionWalkV2 {
     return list[Math.floor(Math.random() * list.length)];
   }
 
-  _renderSettlementModal(pc) {
+  _resolveStopKind(pc) {
+    if (pc?.stopKind) return pc.stopKind;
+    for (const c of CONTINENTS) {
+      const s = c.stops.find((x) => x.name === pc?.stopName);
+      if (s?.kind) return s.kind;
+    }
+    return 'spire';
+  }
+
+  _renderSettlementModal(pc, { animateStamp = false } = {}) {
+    this.activeViewedPostcard = pc;
+    this.el.postcardFlipInner.classList.remove('is-flipped');
+
     const c = CONTINENTS.find((x) => x.id === pc.continentId) || CONTINENTS[0];
-    this.el.pcCatLine.textContent = `${pc.category} · ${pc.goal}`;
-    this.el.pcTitleLine.textContent = pc.endedEarly ? `已稳稳专注 ${pc.durationMins} 分钟` : `已专注 ${pc.durationMins} 分钟`;
-    this.el.pcSubLine.textContent = `${pc.continentName} · ${pc.distanceKm} 公里 · 葱能 +${pc.energyEarned}`;
+    const hasCustomGoal = pc.goal && pc.goal !== `${pc.continentName}漫步`;
+    this.el.pcCatLine.textContent = hasCustomGoal ? `${pc.category} · ${pc.goal}` : pc.category;
+    this.el.pcTitleLine.textContent = `已专注 ${pc.durationMins} 分钟`;
+    this.el.pcSubLine.textContent = `${pc.continentName} · ${pc.distanceKm} 公里`;
+    this.el.pcEnergyPill.textContent = `⚡ 葱能 +${pc.energyEarned}`;
+
+    const ctaLabel = this.pendingPostcard ? '收下明信片' : '收好明信片';
+    this.el.btnCollectPostcard.textContent = ctaLabel;
+    this.el.btnCollectPostcardBack.textContent = ctaLabel;
 
     const enc = pc.encounter;
+    const shortEncName = enc.title.split('·')[0].trim();
+    this.el.pcFrontEncIco.textContent = enc.icon;
+    this.el.pcFrontEncName.textContent = shortEncName;
+    this.el.pcEncNew.classList.toggle('hidden', !pc.isNewEnc);
+
+    // Back face postal content
+    this.el.pcBackPlace.textContent = `${pc.continentName} · ${pc.stopName}`;
+    this.el.pcBackContinentIco.textContent = c.icon;
+    this.el.pcBackDate.textContent = pc.dateDot;
     this.el.pcEncIcon.textContent = enc.icon;
     this.el.pcEncTitle.textContent = enc.title;
-    this.el.pcEncNew.classList.toggle('hidden', !pc.isNewEnc);
+    this.el.pcBackHint.textContent = `${enc.category} · ${enc.hint}`;
     this.el.pcEncStory.textContent = enc.story;
     this.el.pcEncQuote.textContent = `“${enc.quote}”`;
+    this.el.pcBackSignoff.textContent = `—— 旅人 ${pc.travelerName || '狗蛋'} & ${pc.buddyName || '布尼尼'} 记于 ${pc.stopName}`;
 
+    // Re-trigger stamp slam ceremony on fresh completion
+    this.el.postcardStampCanvas.classList.remove('stamp-slam');
+    if (animateStamp) {
+      void this.el.postcardStampCanvas.offsetWidth;
+      this.el.postcardStampCanvas.classList.add('stamp-slam');
+      setTimeout(() => this.sound.playStampPress(), 180);
+    }
+
+    const stopKind = this._resolveStopKind(pc);
     requestAnimationFrame(() => {
       drawCartographicMap(this.el.postcardMapCanvas, c, pc.startT, pc.endT, {
         compact: false,
+        reserveStampCorner: true,
         stopArcTs: c.id === this.state.activeContinentId ? this.world.getStopArcTs() : undefined,
       });
       drawStampCanvas(this.el.postcardStampCanvas, {
         shape: pc.stampShape,
         color: pc.stampColor,
-        header: pc.continentEn.split('·')[0].trim(),
-        icon: pc.stopIcon,
+        header: (pc.continentEn || 'ONION PLANET').split('·')[0].trim(),
+        kind: stopKind,
         title: pc.stopName,
         dateStr: pc.dateDot,
+        isRare: Boolean(pc.isRare),
       });
     });
   }
@@ -1454,25 +1514,34 @@ class OnionWalkV2 {
   downloadPostcardPng() {
     const out = document.createElement('canvas');
     out.width = 920;
-    out.height = 700;
+    out.height = 760;
     const ctx = out.getContext('2d');
-    ctx.fillStyle = '#faf6ed';
+    ctx.fillStyle = '#faf7f0';
     ctx.fillRect(0, 0, out.width, out.height);
 
-    ctx.drawImage(this.el.postcardMapCanvas, 32, 32, 856, 480);
-    ctx.drawImage(this.el.postcardStampCanvas, 700, 46, 170, 170);
+    ctx.drawImage(this.el.postcardMapCanvas, 0, 0, 920, 520);
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.drawImage(this.el.postcardStampCanvas, 650, 26, 236, 236);
+    ctx.restore();
 
-    const pc = this.pendingPostcard;
+    const pc = this.activeViewedPostcard || this.pendingPostcard;
     if (pc) {
+      const hasCustomGoal = pc.goal && pc.goal !== `${pc.continentName}漫步`;
       ctx.fillStyle = '#6e6a73';
       ctx.font = '600 22px -apple-system, "PingFang SC", sans-serif';
-      ctx.fillText(`${pc.category} · ${pc.goal}`, 38, 560);
-      ctx.fillStyle = '#242129';
-      ctx.font = '800 38px -apple-system, "PingFang SC", sans-serif';
-      ctx.fillText(`已专注 ${pc.durationMins} 分钟`, 38, 612);
-      ctx.fillStyle = '#c93d32';
-      ctx.font = '700 22px -apple-system, "PingFang SC", sans-serif';
-      ctx.fillText(`${pc.continentName} · ${pc.distanceKm} 公里 · 葱能 +${pc.energyEarned} · 偶遇 ${pc.encounter.title}`, 38, 656);
+      ctx.fillText(hasCustomGoal ? `${pc.category} · ${pc.goal}` : pc.category, 44, 578);
+      ctx.fillStyle = '#1f1d24';
+      ctx.font = '800 44px -apple-system, "PingFang SC", sans-serif';
+      ctx.fillText(`已专注 ${pc.durationMins} 分钟`, 44, 636);
+      ctx.fillStyle = '#7c766d';
+      ctx.font = '600 22px -apple-system, "PingFang SC", sans-serif';
+      ctx.fillText(`${pc.continentName} · ${pc.distanceKm} 公里 · ⚡ 葱能 +${pc.energyEarned}`, 44, 682);
+      if (pc.encounter?.quote) {
+        ctx.fillStyle = '#9a3412';
+        ctx.font = 'italic 600 20px -apple-system, "PingFang SC", sans-serif';
+        ctx.fillText(`“${pc.encounter.quote}” —— ${pc.encounter.title.split('·')[0].trim()}`, 44, 724);
+      }
     }
 
     const a = document.createElement('a');
@@ -1707,18 +1776,20 @@ class OnionWalkV2 {
   }
 
   _getStampThumbDataUrl(pc) {
-    const key = `${pc.stampShape}_${pc.stampColor}_${pc.stopName}_${pc.dateDot}`;
+    const kind = this._resolveStopKind(pc);
+    const key = `v3_${pc.stampShape}_${pc.stampColor}_${kind}_${pc.stopName}_${pc.dateDot}`;
     if (this.stampThumbCache[key]) return this.stampThumbCache[key];
     const cv = document.createElement('canvas');
-    cv.width = 96;
-    cv.height = 96;
+    cv.width = 128;
+    cv.height = 128;
     drawStampCanvas(cv, {
       shape: pc.stampShape,
       color: pc.stampColor,
       header: (pc.continentEn || 'ONION').split('·')[0].trim(),
-      icon: pc.stopIcon,
+      kind,
       title: pc.stopName,
       dateStr: pc.dateDot,
+      isRare: Boolean(pc.isRare),
     });
     const url = cv.toDataURL('image/png');
     this.stampThumbCache[key] = url;

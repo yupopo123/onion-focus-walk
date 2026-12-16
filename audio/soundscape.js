@@ -332,6 +332,43 @@ export class SoundscapeEngine {
     }
   }
 
+  playStampPress() {
+    try {
+      this._ensureContext();
+      if (this.ctx.state === 'suspended') this.ctx.resume();
+      const now = this.ctx.currentTime;
+      // Soft wooden rubber-stamp press thump
+      const thump = this.ctx.createOscillator();
+      const thumpEnv = this.ctx.createGain();
+      thump.type = 'sine';
+      thump.frequency.setValueAtTime(145, now);
+      thump.frequency.exponentialRampToValueAtTime(46, now + 0.085);
+      thumpEnv.gain.setValueAtTime(0.0001, now);
+      thumpEnv.gain.exponentialRampToValueAtTime(0.24, now + 0.008);
+      thumpEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+      thump.connect(thumpEnv);
+      thumpEnv.connect(this.ctx.destination);
+      thump.start(now);
+      thump.stop(now + 0.12);
+
+      // Subtle paper-contact wood click
+      const tap = this.ctx.createOscillator();
+      const tapEnv = this.ctx.createGain();
+      tap.type = 'triangle';
+      tap.frequency.setValueAtTime(680, now);
+      tap.frequency.exponentialRampToValueAtTime(240, now + 0.022);
+      tapEnv.gain.setValueAtTime(0.0001, now);
+      tapEnv.gain.exponentialRampToValueAtTime(0.08, now + 0.003);
+      tapEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.028);
+      tap.connect(tapEnv);
+      tapEnv.connect(this.ctx.destination);
+      tap.start(now);
+      tap.stop(now + 0.032);
+    } catch {
+      // ignore audio context block before gesture
+    }
+  }
+
   playCompletionChime() {
     try {
       this._ensureContext();
