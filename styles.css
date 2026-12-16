@@ -83,6 +83,59 @@ button {
   transition: filter 0.65s ease;
 }
 
+.diorama-sun-drift {
+  position: absolute;
+  inset: -12%;
+  pointer-events: none;
+  mix-blend-mode: soft-light;
+  opacity: 0.14;
+  transition: opacity 0.65s ease;
+  background:
+    radial-gradient(ellipse 36% 24% at 24% 28%, rgba(255, 255, 255, 0.85), transparent 72%),
+    radial-gradient(ellipse 30% 20% at 72% 62%, rgba(255, 250, 220, 0.72), transparent 70%),
+    radial-gradient(ellipse 26% 18% at 54% 18%, rgba(15, 23, 42, 0.22), transparent 72%);
+  animation: sunCloudDrift 26s ease-in-out infinite alternate;
+}
+
+@keyframes sunCloudDrift {
+  0% { transform: translate3d(-2.5%, -1.5%, 0) scale(1); }
+  100% { transform: translate3d(2.5%, 1.8%, 0) scale(1.03); }
+}
+
+.diorama-npc-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+  transition: opacity 0.3s ease;
+}
+
+.diorama-npc-layer.overview-hidden {
+  opacity: 0;
+}
+
+.diorama-npc-layer.overview-hidden .diorama-npc-standee {
+  pointer-events: none;
+}
+
+.diorama-npc-standee {
+  position: absolute;
+  pointer-events: auto;
+  transform-origin: 50% 90%;
+  transform: translate(-50%, -88%) scale(var(--fig-scale, 0.85));
+  transition: filter 0.16s ease;
+}
+
+.diorama-npc-standee:hover {
+  filter: drop-shadow(0 0 6px rgba(253, 224, 71, 0.85));
+  z-index: 5;
+}
+
+.npc-idle-bob {
+  transform-origin: 18px 40px;
+  animation: idleBreath 2.8s ease-in-out infinite;
+}
+
 .diorama-night-glow {
   position: absolute;
   inset: 0;
@@ -229,7 +282,7 @@ button {
   -webkit-mask-image: linear-gradient(to top, rgba(0,0,0,0.78) 0%, transparent 100%);
 }
 
-/* ---------------- 3D Projected Landmark & Street NPC Pills ---------------- */
+/* ---------------- 2.5D Projected Floral Seal Pins & Street NPC Tags ---------------- */
 
 .overlay-labels {
   position: fixed;
@@ -245,35 +298,144 @@ button {
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
+  gap: 4px;
+  padding: 3.5px 9px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.88);
+  background: rgba(255, 253, 248, 0.93);
   backdrop-filter: blur(8px);
-  color: #1e293b;
-  font-size: 11.5px;
+  -webkit-backdrop-filter: blur(8px);
+  color: #1f242d;
+  font-size: 11px;
   font-weight: 700;
+  letter-spacing: 0.01em;
   white-space: nowrap;
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.22);
-  border: 1px solid rgba(255, 255, 255, 0.9);
-  transition: transform 0.16s ease;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  transition: transform 0.16s ease, background 0.45s ease, color 0.45s ease, border-color 0.45s ease;
 }
 
 .proj-pill:hover {
-  transform: translate(-50%, -108%) scale(1.06);
+  transform: translate(-50%, -108%) scale(1.05);
   z-index: 9;
 }
 
-.proj-pill.npc-pill {
-  background: rgba(24, 24, 38, 0.82);
-  color: #fde68a;
-  border-color: rgba(253, 224, 71, 0.48);
+/* FocusWalk delicate vertical pin stem anchored to ground spot (zh_01 / zh_02) */
+.proj-pill.landmark-pill::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  width: 1.5px;
+  height: 9px;
+  background: rgba(217, 67, 54, 0.72);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.proj-pill.landmark-pill::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 8px);
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 50%;
+  background: #d94336;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.proj-pill.landmark-pill.tucked-below::before,
+.proj-pill.landmark-pill.tucked-below::after {
+  display: none;
+}
+
+.proj-pill.start-stop {
+  background: rgba(255, 253, 248, 0.97);
+  border-color: rgba(217, 67, 54, 0.35);
+  color: #1e293b;
 }
 
 .proj-pill.current-stop {
-  background: #ffffff;
-  border-color: var(--vermilion);
-  color: var(--vermilion);
+  border-color: rgba(217, 67, 54, 0.55);
+}
+
+.floral-seal-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+/* Night adaptive pill palette matching FocusWalk zh_02 Tromsø */
+body.is-night-ui .proj-pill.landmark-pill {
+  background: rgba(20, 24, 34, 0.80);
+  color: #f1f5f9;
+  border-color: rgba(255, 255, 255, 0.18);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
+}
+
+body.is-night-ui .proj-pill.start-stop {
+  background: rgba(24, 28, 40, 0.88);
+  border-color: rgba(248, 113, 113, 0.45);
+}
+
+.proj-pill.npc-pill {
+  padding: 2.5px 8px;
+  font-size: 10.5px;
+  background: rgba(22, 24, 36, 0.78);
+  color: #fef3c7;
+  border-color: rgba(253, 224, 71, 0.38);
+}
+
+.npc-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #facc15;
+  flex-shrink: 0;
+}
+
+.npc-speech-bubble {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 7px);
+  padding: 4px 9px;
+  border-radius: 10px;
+  background: rgba(255, 252, 244, 0.96);
+  color: #242129;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  max-width: 185px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 1px solid rgba(217, 67, 54, 0.25);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.22);
+  pointer-events: none;
+  animation: popIn 0.22s ease;
+}
+
+.npc-speech-bubble.align-left {
+  left: auto;
+  right: 0;
+}
+
+.npc-speech-bubble::after {
+  content: '';
+  position: absolute;
+  left: 16px;
+  top: 100%;
+  border: 4px solid transparent;
+  border-top-color: rgba(255, 252, 244, 0.96);
+}
+
+.npc-speech-bubble.align-left::after {
+  left: auto;
+  right: 16px;
 }
 
 /* ---------------- FocusWalk Top-Center Frameless Header (zh_01 / zh_02) ---------------- */
@@ -287,36 +449,37 @@ button {
   text-align: center;
   pointer-events: none;
   color: #ffffff;
-  text-shadow: 0 2px 12px rgba(8, 20, 42, 0.45);
+  text-shadow: 0 2px 14px rgba(10, 24, 48, 0.42);
 }
 
 .main-timer-text {
-  font-size: clamp(36px, 5vw, 52px);
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  font-size: clamp(38px, 5vw, 54px);
+  font-weight: 500;
+  letter-spacing: 0.015em;
   font-variant-numeric: tabular-nums;
-  line-height: 1.05;
+  line-height: 1.04;
 }
 
 .main-place-sub {
   margin-top: 3px;
   font-size: 12.5px;
   font-weight: 600;
+  letter-spacing: 0.02em;
   opacity: 0.94;
 }
 
 .focus-goal-pill {
   display: inline-block;
   margin-top: 6px;
-  padding: 3px 11px;
+  padding: 2.5px 10px;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.45);
+  background: rgba(15, 23, 42, 0.36);
   backdrop-filter: blur(8px);
-  font-size: 11.5px;
+  font-size: 11px;
   color: #fef3c7;
 }
 
-/* ---------------- Minimal Corner Micro-Controls ---------------- */
+/* ---------------- Minimal Corner Micro-Controls + Picture-Frame Auto-Hide ---------------- */
 
 .corner-controls {
   position: fixed;
@@ -329,12 +492,22 @@ button {
   align-items: flex-start;
   pointer-events: none;
   gap: 8px;
+  transition: opacity 0.42s ease, transform 0.42s ease;
+}
+
+body.focus-immersed .corner-controls {
+  opacity: 0;
+  transform: translateY(-10px);
+}
+
+body.focus-immersed .corner-controls * {
+  pointer-events: none !important;
 }
 
 .corner-left, .corner-right {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   flex-wrap: wrap;
   pointer-events: auto;
   max-width: 38vw;
@@ -348,21 +521,21 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 7px 12px;
+  padding: 5.5px 11px;
   border-radius: 999px;
-  background: var(--glass);
+  background: rgba(18, 28, 48, 0.46);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border: 1px solid var(--glass-border);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   color: #ffffff;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
-  box-shadow: 0 4px 14px rgba(10, 20, 40, 0.24);
+  box-shadow: 0 3px 12px rgba(10, 20, 40, 0.2);
   transition: transform 0.16s ease, background 0.16s ease;
 }
 
 .micro-pill:hover {
-  background: rgba(18, 28, 48, 0.78);
+  background: rgba(18, 28, 48, 0.76);
   transform: translateY(-1px);
 }
 
@@ -394,8 +567,8 @@ button {
 }
 
 .mini-dot {
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: #94a3b8;
   transition: background 0.2s ease, box-shadow 0.2s ease;
@@ -410,11 +583,21 @@ button {
 
 .bottom-action-wrap {
   position: fixed;
-  bottom: 72px;
+  bottom: 92px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 15;
   pointer-events: none;
+  transition: opacity 0.42s ease, transform 0.42s ease;
+}
+
+body.focus-immersed .bottom-action-wrap {
+  opacity: 0;
+  transform: translate(-50%, 12px);
+}
+
+body.focus-immersed .bottom-action-wrap * {
+  pointer-events: none !important;
 }
 
 .action-pill-row {
@@ -430,13 +613,13 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 11px 22px;
+  padding: 10px 20px;
   border-radius: 999px;
   background: var(--vermilion);
   color: #ffffff;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 700;
-  box-shadow: 0 8px 24px rgba(168, 46, 37, 0.42);
+  box-shadow: 0 8px 22px rgba(168, 46, 37, 0.38);
   transition: transform 0.16s ease, background 0.16s ease;
 }
 
@@ -449,14 +632,14 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 10px 16px;
+  padding: 9px 15px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.88);
+  background: rgba(255, 253, 248, 0.88);
   backdrop-filter: blur(10px);
   color: #1e293b;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
-  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.22);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.2);
 }
 
 .secondary-glass-btn:hover {
@@ -464,29 +647,29 @@ button {
 }
 
 .finish-glass-btn {
-  padding: 10px 16px;
+  padding: 9px 15px;
   border-radius: 999px;
   background: rgba(22, 163, 74, 0.92);
   color: #ffffff;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
   box-shadow: 0 6px 18px rgba(22, 163, 74, 0.35);
 }
 
-/* ---------------- Bottom Subway-Style Stop Timeline (zh_01 / zh_02) ---------------- */
+/* ---------------- Bottom Segment Subway Timeline (zh_01 / zh_02 1:1) ---------------- */
 
 .stop-timeline {
   position: fixed;
   left: 50%;
   bottom: max(14px, env(safe-area-inset-bottom));
   transform: translateX(-50%);
-  width: min(760px, calc(100vw - 36px));
-  height: 48px;
+  width: min(640px, calc(100vw - 44px));
+  height: 52px;
   z-index: 12;
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  padding: 0 18px 8px;
+  padding: 0 22px 8px;
   pointer-events: auto;
 }
 
@@ -495,19 +678,37 @@ button {
   left: 26px;
   right: 26px;
   bottom: 13px;
-  height: 3px;
+  height: 2.5px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.45);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
 }
 
 .timeline-track-fill {
   position: absolute;
   left: 26px;
   bottom: 13px;
-  height: 3px;
+  height: 2.5px;
   border-radius: 999px;
   background: #e14236;
-  transition: width 0.35s linear;
+  width: 0;
+  transition: width 0.22s linear;
+}
+
+.timeline-cursor-dot {
+  position: absolute;
+  bottom: 8.5px;
+  left: 26px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 3px solid #e14236;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.72), 0 2px 6px rgba(0, 0, 0, 0.32);
+  transform: translateX(-50%);
+  z-index: 4;
+  pointer-events: none;
+  transition: left 0.22s linear;
 }
 
 .timeline-node {
@@ -523,38 +724,46 @@ button {
   position: absolute;
   bottom: 16px;
   left: 2px;
-  transform: rotate(-32deg);
+  transform: rotate(-34deg);
   transform-origin: bottom left;
   font-size: 11px;
   font-weight: 700;
-  color: #ffffff;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.72);
+  color: rgba(255, 255, 255, 0.82);
+  text-shadow: 0 1px 5px rgba(0, 0, 0, 0.72);
   white-space: nowrap;
+  transition: color 0.2s ease;
 }
 
 .timeline-node.reached .timeline-station-label {
-  color: #fde68a;
+  color: #ffffff;
+}
+
+.timeline-node.is-dest .timeline-station-label {
+  color: #ff7a6e;
+  text-shadow: 0 1px 6px rgba(15, 23, 42, 0.85);
 }
 
 .timeline-dot {
-  width: 11px;
-  height: 11px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
-  background: #ffffff;
-  border: 2.5px solid #64748b;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+  background: rgba(255, 255, 255, 0.88);
+  border: 2px solid rgba(100, 116, 139, 0.7);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+  transition: all 0.2s ease;
 }
 
 .timeline-node.reached .timeline-dot {
-  border-color: #e14236;
-  background: #ffffff;
+  background: #e14236;
+  border: 2px solid #ffffff;
 }
 
-.timeline-node.current .timeline-dot {
-  width: 14px;
-  height: 14px;
-  background: #e14236;
-  border: 3px solid #ffffff;
+.timeline-node.is-dest .timeline-dot {
+  width: 12px;
+  height: 12px;
+  background: #ffffff;
+  border: 2.5px solid #e14236;
+  box-shadow: 0 0 0 2px rgba(225, 66, 54, 0.28), 0 2px 5px rgba(0, 0, 0, 0.3);
 }
 
 /* ---------------- Floating Lore Popover ---------------- */

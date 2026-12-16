@@ -29,7 +29,12 @@ function normT(t) {
  */
 function buildClosedSpline(stops, samples = 420) {
   const n = stops.length;
-  if (n < 2) return [{ x: 50, y: 50, tx: 1, ty: 0 }];
+  if (n < 2) {
+    return {
+      points: [{ x: 50, y: 50, tx: 1, ty: 0 }],
+      stopArcTs: [0],
+    };
+  }
 
   const raw = [];
   const sub = 32;
@@ -70,6 +75,12 @@ function buildClosedSpline(stops, samples = 420) {
     cum.push(total);
   }
 
+  // Exact normalized arc-length t in [0, 1) for every stop
+  const stopArcTs = [];
+  for (let i = 0; i < n; i++) {
+    stopArcTs.push(total > 0 ? cum[i * sub] / total : i / n);
+  }
+
   const out = [];
   let cursor = 0;
   for (let i = 0; i < samples; i++) {
@@ -95,7 +106,7 @@ function buildClosedSpline(stops, samples = 420) {
     out[i].tx = dx / len;
     out[i].ty = dy / len;
   }
-  return out;
+  return { points: out, stopArcTs };
 }
 
 function renderHatSvg(hatId) {
@@ -283,6 +294,46 @@ function buildBuddyFigurineSvg(buddyId) {
   }
 }
 
+function buildNpcStandeeSvg(enc) {
+  const isHuman = /^(名师|教工|稀有彩蛋|隐藏彩蛋)/.test(enc.category || '');
+  const coat = enc.coatColor || '#3b82f6';
+  if (isHuman) {
+    return `
+      <svg viewBox="0 0 36 48" width="34" height="45" class="npc-standee-svg" aria-hidden="true">
+        <ellipse cx="18" cy="44.2" rx="9" ry="3.2" fill="rgba(15,23,42,0.34)"/>
+        <ellipse cx="18" cy="42.5" rx="7.2" ry="2.2" fill="#e7d9bf" stroke="#b59e7a" stroke-width="0.9"/>
+        <g class="npc-idle-bob">
+          <rect x="13.5" y="34" width="3.4" height="7" rx="1.6" fill="#334155"/>
+          <rect x="19.1" y="34" width="3.4" height="7" rx="1.6" fill="#1e293b"/>
+          <path d="M11.2 26.5 C11.8 24, 24.2 24, 24.8 26.5 L26.5 36.2 C23 37.6, 13 37.6, 9.5 36.2 Z"
+                fill="${coat}" stroke="rgba(255,255,255,0.65)" stroke-width="1"/>
+          <path d="M14.2 25.5 Q18 28.4 21.8 25.5" fill="none" stroke="#fef3c7" stroke-width="1.6" stroke-linecap="round"/>
+          <circle cx="18" cy="18.2" r="7.5" fill="#fde6d0" stroke="rgba(15,23,42,0.18)" stroke-width="0.9"/>
+          <path d="M10.8 17.5 C11 10.5, 25 10.5, 25.2 17.5 C22.5 14.5, 13.5 14.5, 10.8 17.5 Z" fill="#2c2538"/>
+          <circle cx="15.6" cy="18.8" r="1.1" fill="#1e293b"/>
+          <circle cx="20.4" cy="18.8" r="1.1" fill="#1e293b"/>
+          <circle cx="13.6" cy="20.6" r="1.4" fill="#fda4af" opacity="0.65"/>
+          <circle cx="22.4" cy="20.6" r="1.4" fill="#fda4af" opacity="0.65"/>
+          <path d="M16.5 21.4 Q18 22.8 19.5 21.4" fill="none" stroke="#9a3412" stroke-width="1.1" stroke-linecap="round"/>
+          <circle cx="27.5" cy="12" r="5.2" fill="rgba(255,252,245,0.94)" stroke="${coat}" stroke-width="1.1"/>
+          <text x="27.5" y="14.7" font-size="7.2" text-anchor="middle">${enc.icon || '✦'}</text>
+        </g>
+      </svg>
+    `;
+  }
+  // Miniature species / local specialty wooden token standee
+  return `
+    <svg viewBox="0 0 36 42" width="32" height="38" class="npc-standee-svg" aria-hidden="true">
+      <ellipse cx="18" cy="38.2" rx="9.5" ry="3.2" fill="rgba(15,23,42,0.32)"/>
+      <ellipse cx="18" cy="36.2" rx="7.6" ry="2.4" fill="#dfc9a3" stroke="#9c7e52" stroke-width="1"/>
+      <g class="npc-idle-bob">
+        <rect x="8" y="11" width="20" height="22" rx="7" fill="#fffdf7" stroke="${coat}" stroke-width="1.6"/>
+        <text x="18" y="26.5" font-size="13.5" text-anchor="middle">${enc.icon || '✦'}</text>
+      </g>
+    </svg>
+  `;
+}
+
 export class OnionDiorama25D {
   constructor(viewportEl, weatherCanvas) {
     this.viewport = viewportEl;
@@ -291,8 +342,11 @@ export class OnionDiorama25D {
 
     this.continent = null;
     this.spline = [];
+    this.stopArcTs = [];
+    this.startStopIdx = 0;
     this.encounters = [];
     this.activeNpcs = [];
+    this.onSelectNpc = null;
 
     this.progress = 0;
     this.sessionStartProgress = 0;
@@ -362,6 +416,10 @@ export class OnionDiorama25D {
     this.bgImg.alt = '洋葱星球 2K 微缩沙盘';
     this.bgImg.draggable = false;
 
+    // Ultra-subtle sunlit cloud-drift micro-ambience (daytime only, zero dimming)
+    this.sunDriftLayer = document.createElement('div');
+    this.sunDriftLayer.className = 'diorama-sun-drift';
+
     this.nightGlowLayer = document.createElement('div');
     this.nightGlowLayer.className = 'diorama-night-glow';
 
@@ -379,6 +437,10 @@ export class OnionDiorama25D {
     this.trailCore = this.trailSvg.querySelector('#walkTrailCore');
     this.walkStartDot = this.trailSvg.querySelector('#walkStartDot');
 
+    // 2.5D Roadside Teacher & Species Miniature Standees
+    this.npcLayer = document.createElement('div');
+    this.npcLayer.className = 'diorama-npc-layer';
+
     // Hopping Buddy & 2.5D Chibi Traveler Sprites
     this.buddyEl = document.createElement('div');
     this.buddyEl.className = 'diorama-buddy';
@@ -387,8 +449,10 @@ export class OnionDiorama25D {
     this.travelerEl.className = 'diorama-traveler';
 
     this.stage.appendChild(this.bgImg);
+    this.stage.appendChild(this.sunDriftLayer);
     this.stage.appendChild(this.nightGlowLayer);
     this.stage.appendChild(this.trailSvg);
+    this.stage.appendChild(this.npcLayer);
     this.stage.appendChild(this.buddyEl);
     this.stage.appendChild(this.travelerEl);
     this.viewport.appendChild(this.stage);
@@ -492,7 +556,10 @@ export class OnionDiorama25D {
   loadContinent(continent, { progress = 0, sessionStartProgress = 0, travelerCfg, encounters = [] }) {
     this.continent = continent;
     this.encounters = encounters;
-    this.spline = buildClosedSpline(continent.stops, 420);
+    const built = buildClosedSpline(continent.stops, 420);
+    this.spline = built.points;
+    this.stopArcTs = built.stopArcTs;
+    this.startStopIdx = 0;
     this.bgImg.src = continent.image;
 
     if (travelerCfg) {
@@ -508,6 +575,30 @@ export class OnionDiorama25D {
     this._refreshVisibleNpcs();
     this._updateTravelerAndTrail(true);
     this.applyAtmosphereVisuals();
+  }
+
+  getStopArcTs() {
+    return this.stopArcTs.slice();
+  }
+
+  getNearestStopIndex(t) {
+    if (!this.stopArcTs.length) return 0;
+    const nt = normT(t);
+    let bestIdx = 0;
+    let bestDist = 99;
+    this.stopArcTs.forEach((st, i) => {
+      const raw = Math.abs(nt - st);
+      const d = Math.min(raw, 1 - raw);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    });
+    return bestIdx;
+  }
+
+  setSegmentMeta({ startStopIdx = 0 } = {}) {
+    this.startStopIdx = startStopIdx;
   }
 
   updateWardrobe(travelerCfg) {
@@ -623,6 +714,7 @@ export class OnionDiorama25D {
 
     this.bgImg.style.filter = filterStr;
     this.nightGlowLayer.style.opacity = String(clamp(nightFactor * 1.15, 0, 1).toFixed(2));
+    this.sunDriftLayer.style.opacity = nightFactor > 0.45 || weather === 'rain' ? '0' : '0.14';
 
     // Sky wash only for dusk warmth or twilight zenith
     if (isDusk && nightFactor < 0.85) {
@@ -754,6 +846,25 @@ export class OnionDiorama25D {
       });
     }
     this.activeNpcs = list;
+    this._renderNpcStandees();
+  }
+
+  _renderNpcStandees() {
+    this.npcLayer.innerHTML = '';
+    for (const item of this.activeNpcs) {
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'diorama-npc-standee';
+      el.style.left = `${item.x}%`;
+      el.style.top = `${item.y}%`;
+      el.title = item.enc.title;
+      el.innerHTML = buildNpcStandeeSvg(item.enc);
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.onSelectNpc?.(item.enc);
+      });
+      this.npcLayer.appendChild(el);
+    }
   }
 
   /**
@@ -784,23 +895,30 @@ export class OnionDiorama25D {
     const travScreen = toScreen(this.travelerPos.x, this.travelerPos.y);
     const travCenterY = travScreen.screenY - 24;
 
+    // Show 2.5D roadside standees cleanly in zoomed-in street view
+    this.npcLayer.classList.toggle('overview-hidden', this.scale < 1.32);
+
     // 1. Landmarks first (always priority)
     this.continent.stops.forEach((stop, idx) => {
       const { screenX, screenY } = toScreen(stop.x, stop.y);
-      let yAnchor = Math.max(108, screenY - 18);
+      let yAnchor = Math.max(108, screenY - 14);
+      let tuckedBelow = false;
 
       // If this landmark sits right behind the traveler sprite, gently tuck the pill
       // cleanly below the traveler's feet so hat, face, coat, and buddy stay 100% unobstructed
-      if (Math.abs(screenX - travScreen.screenX) < 62 && Math.abs(yAnchor - travCenterY) < 44) {
-        yAnchor = travScreen.screenY + 30;
+      if (Math.abs(screenX - travScreen.screenX) < 62 && Math.abs(yAnchor - travCenterY) < 46) {
+        yAnchor = travScreen.screenY + 34;
+        tuckedBelow = true;
       }
 
-      if (tryReserve(screenX, yAnchor, 104, 28)) {
+      if (tryReserve(screenX, yAnchor, 108, 28)) {
         out.push({
           type: 'landmark',
           id: stop.id,
           stop,
           stopIdx: idx,
+          isStartStop: idx === this.startStopIdx,
+          tuckedBelow,
           icon: stop.icon,
           title: stop.name,
           screenX,
@@ -809,22 +927,27 @@ export class OnionDiorama25D {
       }
     });
 
-    // 2. Roadside Teacher / Species NPCs — only show cleanly in zoomed-in street view (scale >= 1.32)
+    // 2. Roadside Teacher / Species NPCs — show cleanly in zoomed-in street view (scale >= 1.32)
     if (this.scale >= 1.32) {
       for (const item of this.activeNpcs) {
         const { screenX, screenY } = toScreen(item.x, item.y);
-        let yAnchor = Math.max(108, screenY);
-        if (Math.abs(screenX - travScreen.screenX) < 68 && Math.abs(yAnchor - travCenterY) < 44) {
-          yAnchor = travScreen.screenY + 30;
+        let yAnchor = Math.max(108, screenY - 34);
+        if (Math.abs(screenX - travScreen.screenX) < 66 && Math.abs(yAnchor - travCenterY) < 46) {
+          yAnchor = travScreen.screenY + 34;
         }
         const shortName = item.enc.title.split('·')[0].trim();
-        if (tryReserve(screenX, yAnchor, 118, 28)) {
+        const dist = Math.hypot(this.travelerPos.x - item.x, this.travelerPos.y - item.y);
+        const isNearby = dist < 9.2 && this.isWalking;
+        if (tryReserve(screenX, yAnchor, 114, 26)) {
           out.push({
             type: 'npc',
             id: item.enc.id,
             enc: item.enc,
             icon: item.enc.icon,
             title: shortName,
+            quote: item.enc.quote,
+            isNearby,
+            bubbleAlignLeft: item.x < this.travelerPos.x,
             screenX,
             screenY: yAnchor,
           });
