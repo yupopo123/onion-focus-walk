@@ -125,12 +125,12 @@ class OnionWalkV2 {
       tickTimer: null,
     };
 
-    // Free-roam click-to-walk target & HUD picture-frame immersion timer
-    this.roamTargetT = null;
-    this.roamTimer = null;
+    // Free-roam guided walk & HUD picture-frame immersion state
     this.hudHideTimer = null;
     this._lastTimelineSig = '';
     this._greetedNpcIds = new Set();
+    this._lastFreeTickMs = 0;
+    this._freeWalkHoldUntil = 0;
 
     this.calendarYear = new Date().getFullYear();
     this.calendarMonth = new Date().getMonth();
@@ -576,10 +576,17 @@ class OnionWalkV2 {
       }
     });
 
-    // FocusWalk Picture-Frame HUD wake triggers during active focus
-    this.el.dioramaViewport.addEventListener('click', () => {
-      if (this.session.active && !this.world.dragMoved) {
+    // FocusWalk Picture-Frame HUD wake + direct road click-to-walk in Free Walk
+    this.el.dioramaViewport.addEventListener('click', (e) => {
+      if (this.world.dragMoved) return;
+      const wasImmersed = document.body.classList.contains('focus-immersed');
+      if (this.session.active) {
         this._wakeHud();
+      }
+      // If tap was only waking immersed HUD, don't accidentally redirect an active walk
+      if (!wasImmersed && this.session.active && this.session.isFreeWalk && !this.session.paused) {
+        const pt = this.world.screenToDioramaPct(e.clientX, e.clientY);
+        this._guideFreeWalkToPoint(pt.x, pt.y);
       }
     });
     window.addEventListener('pointermove', (e) => {
@@ -822,7 +829,7 @@ class OnionWalkV2 {
       this.el.stopTimeline.querySelectorAll('.timeline-node').forEach((node) => {
         node.addEventListener('click', () => {
           const idx = Number(node.dataset.stopIdx);
-          this._openLandmarkLore(c, c.stops[idx], idx);
+          this._onLandmarkClicked(c, c.stops[idx], idx);
         });
       });
     }
@@ -871,7 +878,7 @@ class OnionWalkV2 {
           btn.innerHTML = `<span class="npc-dot"></span><span class="pill-label-txt">${a.title}</span>`;
         }
         btn.addEventListener('click', () => {
-          if (a.type === 'landmark') this._openLandmarkLore(c, a.stop, a.stopIdx);
+          if (a.type === 'landmark') this._onLandmarkClicked(c, a.stop, a.stopIdx);
           else this._openNpcLore(a.enc);
         });
         this.el.overlayLabels.appendChild(btn);
@@ -920,6 +927,14 @@ class OnionWalkV2 {
     this.el.btnRecenter.classList.toggle('hidden', !this.world.pannedAway);
   }
 
+  _onLandmarkClicked(continent, stop, idx) {
+    this._openLandmarkLore(continent, stop, idx);
+    // In Free Walk mode, clicking any landmark immediately walks the traveler there along real painted roads!
+    if (this.session.active && this.session.isFreeWalk && !this.session.paused) {
+      this._roamToStop(continent, idx, { keepTrail: true });
+    }
+  }
+
   _openLandmarkLore(continent, stop, idx) {
     this.el.loreTag.textContent = `${continent.name} · ${stop.zone}`;
     this.el.loreTitle.textContent = `${stop.icon} ${stop.name}`;
@@ -930,7 +945,7 @@ class OnionWalkV2 {
       this.el.loreActionRow.classList.remove('hidden');
       this.el.btnWalkToLandmark.onclick = () => {
         this.el.lorePopover.classList.add('hidden');
-        this._roamToStop(continent, idx);
+        this._roamToStop(continent, idx, { keepTrail: this.session.active && this.session.isFreeWalk });
       };
     } else {
       this.el.loreActionRow.classList.add('hidden');
@@ -953,32 +968,59 @@ class OnionWalkV2 {
     }
   }
 
-  _roamToStop(continent, targetIdx) {
-    clearInterval(this.roamTimer);
-    const arcTs = this.world.getStopArcTs();
-    const targetT = arcTs.length === continent.stops.length ? arcTs[targetIdx] : targetIdx / continent.stops.length;
-    const startT = this.state.continentProgress[continent.id] || 0;
-    let delta = targetT - startT;
-    if (delta < 0) delta += 1;
-    if (delta < 0.01) delta = 0.04;
-
-    const steps = 40;
-    let step = 0;
-    this.showToast(`🚶 正在沿街漫步前往 ${continent.stops[targetIdx].name}…`);
-    this.roamTimer = setInterval(() => {
-      step++;
-      const cur = (startT + (delta * step) / steps) % 1;
-      this.state.continentProgress[continent.id] = cur;
-      this.world.setTravelerProgress(cur, startT, step < steps);
-      this._renderStopTimeline();
-      if (step >= steps) {
-        clearInterval(this.roamTimer);
-        if (!this.state.visitedStops.includes(continent.stops[targetIdx].id)) {
-          this.state.visitedStops.push(continent.stops[targetIdx].id);
+  _roamToStop(continent, targetIdx, { keepTrail = false } = {}) {
+    const stop = continent.stops[targetIdx];
+    if (!stop) return;
+    const totalTourUnits = Math.max(1, this.world.roadNet?.totalDist || 120);
+    const ok = this.world.walkToStop(targetIdx, {
+      keepTrail,
+      onProgress: (deltaUnits) => {
+        if (this.session.active && this.session.isFreeWalk) {
+          this.session.sessionKm += (deltaUnits / totalTourUnits) * continent.loopKm;
         }
+      },
+      onArrive: ({ tourT }) => {
+        this.state.continentProgress[continent.id] = tourT;
+        if (!this.state.visitedStops.includes(stop.id)) {
+          this.state.visitedStops.push(stop.id);
+        }
+        this._freeWalkHoldUntil = Date.now() + 5000;
+        this._lastFreeTickMs = Date.now();
         this.saveState();
-      }
-    }, 50);
+        this._renderStopTimeline();
+        this.showToast(`📍 已抵达 ${stop.name}`);
+      },
+    });
+    if (ok) {
+      this.showToast(`🚶 正沿实景石板路前往 ${stop.name}…`);
+    }
+  }
+
+  _guideFreeWalkToPoint(xPct, yPct) {
+    const c = this.getActiveContinent();
+    const totalTourUnits = Math.max(1, this.world.roadNet?.totalDist || 120);
+    const ok = this.world.walkToRoadNear(xPct, yPct, {
+      keepTrail: true,
+      maxSnapDist: 10.5,
+      onProgress: (deltaUnits) => {
+        if (this.session.active && this.session.isFreeWalk) {
+          this.session.sessionKm += (deltaUnits / totalTourUnits) * c.loopKm;
+        }
+      },
+      onArrive: ({ stopIdx, tourT }) => {
+        this.state.continentProgress[c.id] = tourT;
+        if (stopIdx >= 0 && c.stops[stopIdx] && !this.state.visitedStops.includes(c.stops[stopIdx].id)) {
+          this.state.visitedStops.push(c.stops[stopIdx].id);
+        }
+        this._freeWalkHoldUntil = Date.now() + 5000;
+        this._lastFreeTickMs = Date.now();
+        this.saveState();
+        this._renderStopTimeline();
+      },
+    });
+    if (ok) {
+      this.el.lorePopover.classList.add('hidden');
+    }
   }
 
   /* ---------------- Pre-Walk Route Planner (zh_04 1:1) ---------------- */
@@ -1121,7 +1163,8 @@ class OnionWalkV2 {
   /* ---------------- Focus Timer Engine ---------------- */
 
   startFocusSession(isFreeWalk = false) {
-    clearInterval(this.roamTimer);
+    this.world.cancelGuidedWalk();
+    this.world.clearCustomTrail();
     const c = this.getActiveContinent();
     const startT = this.state.continentProgress[c.id] || 0;
     const isDemo = !isFreeWalk && this.state.plannedSeconds === 15;
@@ -1140,6 +1183,8 @@ class OnionWalkV2 {
       distractions: 0,
       tickTimer: null,
     };
+    this._lastFreeTickMs = Date.now();
+    this._freeWalkHoldUntil = 0;
 
     if (this.state.focusGuard && document.documentElement.requestFullscreen) {
       document.documentElement.requestFullscreen().catch(() => {});
@@ -1158,11 +1203,15 @@ class OnionWalkV2 {
       this.world.snapCameraToTraveler();
     }
 
+    if (isFreeWalk) {
+      this.showToast('🚶 自由漫步已开启：点击任意地标或石板路即可引导小旅人前往');
+    }
+
     this._renderHeader();
     this._renderStopTimeline();
     this._tickSession();
     this.session.tickTimer = setInterval(() => this._tickSession(), 200);
-    this._scheduleHudHide(2200);
+    this._scheduleHudHide(2600);
   }
 
   togglePause() {
@@ -1173,12 +1222,17 @@ class OnionWalkV2 {
       this.session.wasPaused = true;
       this.el.btnPauseResume.textContent = '▶ 继续';
       this._clearHudImmersion();
-      const c = this.getActiveContinent();
-      this.world.setTravelerProgress(this.state.continentProgress[c.id] || 0, this.session.startProgress, false);
+      this.world.setGuidedPaused(true);
+      if (!this.world.isGuidedWalking()) {
+        const c = this.getActiveContinent();
+        this.world.setTravelerProgress(this.state.continentProgress[c.id] || 0, this.session.startProgress, false);
+      }
     } else {
       this.session.startEpochMs = Date.now();
+      this._lastFreeTickMs = Date.now();
       this.session.paused = false;
       this.el.btnPauseResume.textContent = '⏸ 暂停';
+      this.world.setGuidedPaused(false);
       this._scheduleHudHide(2200);
     }
   }
@@ -1203,21 +1257,34 @@ class OnionWalkV2 {
     const elapsed = this._getElapsed();
     const c = this.getActiveContinent();
 
-    const km = this.session.isDemo15s
-      ? Math.min(1.8, (elapsed / 15) * 1.8)
-      : (elapsed / 60) * 0.11;
-    this.session.sessionKm = km;
-
-    const curT = (this.session.startProgress + km / c.loopKm) % 1;
-    this.state.continentProgress[c.id] = curT;
-    this.world.setTravelerProgress(curT, this.session.startProgress, !this.session.paused);
-
-    // Update 3D coordinate spatial audio!
-    this.sound.updateSpatial(this.world.getTravelerPosition(), c.emitters, this.state.weather);
-
     if (this.session.isFreeWalk) {
+      const now = Date.now();
+      const dtSec = Math.min(1, Math.max(0, (now - (this._lastFreeTickMs || now)) / 1000));
+      this._lastFreeTickMs = now;
+
+      // Never overwrite traveler position while guided-walking or resting at clicked destination!
+      if (!this.world.isGuidedWalking() && !this.session.paused) {
+        if (now > (this._freeWalkHoldUntil || 0)) {
+          const dKm = (dtSec / 60) * 0.11;
+          this.session.sessionKm += dKm;
+          const curT = ((this.state.continentProgress[c.id] || 0) + dKm / c.loopKm) % 1;
+          this.state.continentProgress[c.id] = curT;
+          this.world.setTravelerProgress(curT, this.session.startProgress, true);
+        } else {
+          this.world.setTravelerProgress(this.state.continentProgress[c.id] || 0, this.session.startProgress, false);
+        }
+      }
       this.el.mainTimerText.textContent = this._formatClock(elapsed);
     } else {
+      const km = this.session.isDemo15s
+        ? Math.min(1.8, (elapsed / 15) * 1.8)
+        : (elapsed / 60) * 0.11;
+      this.session.sessionKm = km;
+
+      const curT = (this.session.startProgress + km / c.loopKm) % 1;
+      this.state.continentProgress[c.id] = curT;
+      this.world.setTravelerProgress(curT, this.session.startProgress, !this.session.paused);
+
       const rem = Math.max(0, this.session.targetSec - elapsed);
       this.el.mainTimerText.textContent = this._formatClock(rem);
       if (rem <= 0) {
@@ -1226,6 +1293,8 @@ class OnionWalkV2 {
       }
     }
 
+    // Update 2.5D coordinate spatial audio!
+    this.sound.updateSpatial(this.world.getTravelerPosition(), c.emitters, this.state.weather);
     this._renderStopTimeline();
   }
 
@@ -1233,6 +1302,7 @@ class OnionWalkV2 {
     if (!this.session.active) return;
     const elapsed = this._getElapsed();
     clearInterval(this.session.tickTimer);
+    this.world.cancelGuidedWalk();
     this._clearHudImmersion();
     this.session.active = false;
     this.session.paused = false;

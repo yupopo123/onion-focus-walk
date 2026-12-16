@@ -24,70 +24,96 @@ function normT(t) {
 }
 
 /**
- * Sample a closed Catmull-Rom spline with uniform arc-length parameterization.
- * Input points: [{ x, y }] in 0..100 percentage coordinates.
+ * Build a corner-filleted polyline with uniform arc-length parameterization.
+ * Unlike Catmull-Rom, small quadratic corner fillets NEVER overshoot outside painted roads.
  */
-function buildClosedSpline(stops, samples = 420) {
-  const n = stops.length;
+function buildFilletedPolyline(coords, isClosed = false, samples = 480) {
+  const n = coords.length;
   if (n < 2) {
+    const p = coords[0] || { x: 50, y: 50 };
     return {
-      points: [{ x: 50, y: 50, tx: 1, ty: 0 }],
-      stopArcTs: [0],
+      points: [{ x: p.x, y: p.y, tx: 1, ty: 0 }],
+      totalDist: 0,
+      vertexArcTs: [0],
     };
   }
 
   const raw = [];
-  const sub = 32;
+  const vertexRawIdx = new Array(n).fill(0);
+  const segCount = isClosed ? n : n - 1;
+
+  // Build dense corner-rounded raw polyline
   for (let i = 0; i < n; i++) {
-    const p0 = stops[(i - 1 + n) % n];
-    const p1 = stops[i];
-    const p2 = stops[(i + 1) % n];
-    const p3 = stops[(i + 2) % n];
+    const cur = coords[i];
+    const hasPrev = isClosed || i > 0;
+    const hasNext = isClosed || i < n - 1;
 
-    for (let s = 0; s < sub; s++) {
-      const t = s / sub;
-      const t2 = t * t;
-      const t3 = t2 * t;
+    if (!hasPrev || !hasNext) {
+      vertexRawIdx[i] = raw.length;
+      raw.push({ x: cur.x, y: cur.y });
+      continue;
+    }
 
-      const x =
-        0.5 *
-        (2 * p1.x +
-          (-p0.x + p2.x) * t +
-          (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 +
-          (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3);
-      const y =
-        0.5 *
-        (2 * p1.y +
-          (-p0.y + p2.y) * t +
-          (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 +
-          (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3);
-      raw.push({ x, y });
+    const prev = coords[(i - 1 + n) % n];
+    const next = coords[(i + 1) % n];
+    const v1x = prev.x - cur.x;
+    const v1y = prev.y - cur.y;
+    const v2x = next.x - cur.x;
+    const v2y = next.y - cur.y;
+    const d1 = Math.hypot(v1x, v1y);
+    const d2 = Math.hypot(v2x, v2y);
+
+    if (d1 < 0.05 || d2 < 0.05) {
+      vertexRawIdx[i] = raw.length;
+      raw.push({ x: cur.x, y: cur.y });
+      continue;
+    }
+
+    const dot = (v1x * v2x + v1y * v2y) / (d1 * d2);
+    // Skip fillet on straight lines or 180-deg out-and-back reversals
+    if (dot < -0.96 || dot > 0.92) {
+      vertexRawIdx[i] = raw.length;
+      raw.push({ x: cur.x, y: cur.y });
+      continue;
+    }
+
+    const r = Math.min(1.15, d1 * 0.28, d2 * 0.28);
+    const pIn = { x: cur.x + (v1x / d1) * r, y: cur.y + (v1y / d1) * r };
+    const pOut = { x: cur.x + (v2x / d2) * r, y: cur.y + (v2y / d2) * r };
+    const arcSteps = 5;
+    for (let s = 0; s <= arcSteps; s++) {
+      const t = s / arcSteps;
+      const mt = 1 - t;
+      if (s === Math.floor(arcSteps / 2)) vertexRawIdx[i] = raw.length;
+      raw.push({
+        x: mt * mt * pIn.x + 2 * mt * t * cur.x + t * t * pOut.x,
+        y: mt * mt * pIn.y + 2 * mt * t * cur.y + t * t * pOut.y,
+      });
     }
   }
 
-  // Arc-length table for uniform walking speed
+  // Arc-length table
+  const rawSegs = isClosed ? raw.length : raw.length - 1;
   const cum = [0];
   let total = 0;
-  for (let i = 1; i <= raw.length; i++) {
+  for (let i = 1; i <= rawSegs; i++) {
     const a = raw[i - 1];
     const b = raw[i % raw.length];
     total += Math.hypot(b.x - a.x, b.y - a.y);
     cum.push(total);
   }
 
-  // Exact normalized arc-length t in [0, 1) for every stop
-  const stopArcTs = [];
-  for (let i = 0; i < n; i++) {
-    stopArcTs.push(total > 0 ? cum[i * sub] / total : i / n);
-  }
+  const vertexArcTs = vertexRawIdx.map((ri) => (total > 0 ? cum[Math.min(ri, cum.length - 1)] / total : 0));
+  if (isClosed) vertexArcTs[0] = 0;
 
   const out = [];
   let cursor = 0;
+  const denom = isClosed ? samples : Math.max(1, samples - 1);
   for (let i = 0; i < samples; i++) {
-    const target = (i / samples) * total;
+    const target = (i / denom) * total;
     while (cursor < cum.length - 2 && cum[cursor + 1] < target) cursor++;
     const segLen = Math.max(1e-6, cum[cursor + 1] - cum[cursor]);
-    const alpha = (target - cum[cursor]) / segLen;
+    const alpha = clamp((target - cum[cursor]) / segLen, 0, 1);
     const a = raw[cursor];
     const b = raw[(cursor + 1) % raw.length];
     out.push({
@@ -96,17 +122,85 @@ function buildClosedSpline(stops, samples = 420) {
     });
   }
 
-  // Compute smooth tangents
+  // Smooth unit tangents
   for (let i = 0; i < samples; i++) {
-    const prev = out[(i - 1 + samples) % samples];
-    const next = out[(i + 1) % samples];
+    const prev = isClosed ? out[(i - 1 + samples) % samples] : out[Math.max(0, i - 1)];
+    const next = isClosed ? out[(i + 1) % samples] : out[Math.min(samples - 1, i + 1)];
     const dx = next.x - prev.x;
     const dy = next.y - prev.y;
     const len = Math.hypot(dx, dy) || 1;
     out[i].tx = dx / len;
     out[i].ty = dy / len;
   }
-  return { points: out, stopArcTs };
+
+  return { points: out, totalDist: total, vertexArcTs, segCount };
+}
+
+function buildRoadNetwork(continent) {
+  const rg = continent.roadGraph;
+  if (!rg || !rg.nodes || !rg.tour?.length) {
+    const coords = continent.stops.map((s) => ({ x: s.x, y: s.y }));
+    const built = buildFilletedPolyline(coords, true, 480);
+    return {
+      points: built.points,
+      totalDist: built.totalDist,
+      stopArcTs: built.vertexArcTs,
+      nodeTourTs: {},
+      adj: new Map(),
+      segments: [],
+      nodes: {},
+    };
+  }
+
+  const adj = new Map();
+  const segments = [];
+  const addUndirected = (u, v) => {
+    const pu = rg.nodes[u];
+    const pv = rg.nodes[v];
+    if (!pu || !pv) return;
+    const w = Math.hypot(pv[0] - pu[0], pv[1] - pu[1]);
+    if (!adj.has(u)) adj.set(u, []);
+    if (!adj.has(v)) adj.set(v, []);
+    if (!adj.get(u).some((e) => e.to === v)) adj.get(u).push({ to: v, w });
+    if (!adj.get(v).some((e) => e.to === u)) adj.get(v).push({ to: u, w });
+    segments.push({ u, v, ax: pu[0], ay: pu[1], bx: pv[0], by: pv[1], len: w });
+  };
+
+  for (const chain of rg.edges || []) {
+    for (let i = 0; i < chain.length - 1; i++) {
+      addUndirected(chain[i], chain[i + 1]);
+    }
+  }
+
+  const tourCoords = rg.tour.map((nid) => {
+    const p = rg.nodes[nid] || [50, 50];
+    return { x: p[0], y: p[1], nid };
+  });
+  const built = buildFilletedPolyline(tourCoords, true, 720);
+
+  const nodeTourTs = {};
+  rg.tour.forEach((nid, i) => {
+    if (nodeTourTs[nid] === undefined) {
+      nodeTourTs[nid] = built.vertexArcTs[i];
+    }
+  });
+
+  const stopArcTs = continent.stops.map((stop, idx) => {
+    if (stop.nodeId && nodeTourTs[stop.nodeId] !== undefined) {
+      return nodeTourTs[stop.nodeId];
+    }
+    return idx / Math.max(1, continent.stops.length);
+  });
+
+  return {
+    points: built.points,
+    totalDist: built.totalDist,
+    stopArcTs,
+    nodeTourTs,
+    adj,
+    segments,
+    nodes: rg.nodes,
+  };
 }
 
 function renderHatSvg(hatId) {
@@ -382,9 +476,15 @@ export class OnionDiorama25D {
     this.ty = 0;
 
     // Traveler current world coordinates (0..100)
-    this.travelerPos = { x: 24.5, y: 25.5 };
+    this.travelerPos = { x: 24.8, y: 29.5 };
     this.facingLeft = false;
     this.walkPhase = 0;
+
+    // Road graph & 60fps guided Free-Walk navigation state
+    this.roadNet = null;
+    this.guidedWalk = null;
+    this.guidedPaused = false;
+    this.customTrailPts = [];
 
     // Interaction pointers
     this.pointers = new Map();
@@ -429,13 +529,15 @@ export class OnionDiorama25D {
     this.trailSvg.setAttribute('preserveAspectRatio', 'none');
     this.trailSvg.classList.add('diorama-trail-svg');
     this.trailSvg.innerHTML = `
-      <path id="walkTrailHalo" fill="none" stroke="rgba(255,248,231,0.75)" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
-      <path id="walkTrailCore" fill="none" stroke="#e04638" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <path id="walkTrailHalo" fill="none" stroke="rgba(255,248,231,0.78)" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <path id="walkTrailCore" fill="none" stroke="#e04638" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"/>
       <circle id="walkStartDot" r="4.5" fill="#ffffff" stroke="#e04638" stroke-width="2.2" opacity="0"/>
+      <circle id="walkTargetRing" r="7.5" fill="rgba(224,70,56,0.18)" stroke="#e04638" stroke-width="2" opacity="0"/>
     `;
     this.trailHalo = this.trailSvg.querySelector('#walkTrailHalo');
     this.trailCore = this.trailSvg.querySelector('#walkTrailCore');
     this.walkStartDot = this.trailSvg.querySelector('#walkStartDot');
+    this.walkTargetRing = this.trailSvg.querySelector('#walkTargetRing');
 
     // 2.5D Roadside Teacher & Species Miniature Standees
     this.npcLayer = document.createElement('div');
@@ -556,9 +658,11 @@ export class OnionDiorama25D {
   loadContinent(continent, { progress = 0, sessionStartProgress = 0, travelerCfg, encounters = [] }) {
     this.continent = continent;
     this.encounters = encounters;
-    const built = buildClosedSpline(continent.stops, 420);
-    this.spline = built.points;
-    this.stopArcTs = built.stopArcTs;
+    this.cancelGuidedWalk();
+    this.customTrailPts = [];
+    this.roadNet = buildRoadNetwork(continent);
+    this.spline = this.roadNet.points;
+    this.stopArcTs = this.roadNet.stopArcTs;
     this.startStopIdx = 0;
     this.bgImg.src = continent.image;
 
@@ -575,6 +679,346 @@ export class OnionDiorama25D {
     this._refreshVisibleNpcs();
     this._updateTravelerAndTrail(true);
     this.applyAtmosphereVisuals();
+  }
+
+  screenToDioramaPct(clientX, clientY) {
+    return {
+      x: ((clientX - this.tx) / Math.max(1, this.baseW * this.scale)) * 100,
+      y: ((clientY - this.ty) / Math.max(1, this.baseH * this.scale)) * 100,
+    };
+  }
+
+  _projectPointToRoad(px, py) {
+    const segs = this.roadNet?.segments || [];
+    if (!segs.length) return null;
+    let best = null;
+    let bestD = Infinity;
+    for (const seg of segs) {
+      const vx = seg.bx - seg.ax;
+      const vy = seg.by - seg.ay;
+      const lenSq = vx * vx + vy * vy || 1e-6;
+      const t = clamp(((px - seg.ax) * vx + (py - seg.ay) * vy) / lenSq, 0, 1);
+      const qx = seg.ax + vx * t;
+      const qy = seg.ay + vy * t;
+      const d = Math.hypot(px - qx, py - qy);
+      if (d < bestD) {
+        bestD = d;
+        best = {
+          projX: qx,
+          projY: qy,
+          u: seg.u,
+          v: seg.v,
+          distToRoad: d,
+          distToU: Math.hypot(qx - seg.ax, qy - seg.ay),
+          distToV: Math.hypot(qx - seg.bx, qy - seg.by),
+        };
+      }
+    }
+    return best;
+  }
+
+  _dijkstra(startMap, goalSet) {
+    const adj = this.roadNet?.adj;
+    if (!adj) return null;
+    const dist = new Map();
+    const prev = new Map();
+    const visited = new Set();
+
+    for (const [nid, d] of Object.entries(startMap)) {
+      dist.set(nid, d);
+    }
+
+    while (true) {
+      let bestNode = null;
+      let bestVal = Infinity;
+      for (const [nid, d] of dist.entries()) {
+        if (!visited.has(nid) && d < bestVal) {
+          bestVal = d;
+          bestNode = nid;
+        }
+      }
+      if (!bestNode) break;
+      visited.add(bestNode);
+
+      for (const edge of adj.get(bestNode) || []) {
+        const nd = bestVal + edge.w;
+        if (nd < (dist.get(edge.to) ?? Infinity)) {
+          dist.set(edge.to, nd);
+          prev.set(edge.to, bestNode);
+        }
+      }
+    }
+
+    let bestGoal = null;
+    let bestTotal = Infinity;
+    for (const [gnid, extra] of Object.entries(goalSet)) {
+      const total = (dist.get(gnid) ?? Infinity) + extra;
+      if (total < bestTotal) {
+        bestTotal = total;
+        bestGoal = gnid;
+      }
+    }
+    if (!bestGoal || !Number.isFinite(bestTotal)) return null;
+
+    const chain = [];
+    let cur = bestGoal;
+    while (cur !== undefined) {
+      chain.push(cur);
+      cur = prev.get(cur);
+    }
+    chain.reverse();
+    return { chain, totalCost: bestTotal };
+  }
+
+  _shortestPathCoords(fromPos, target) {
+    const nodes = this.roadNet?.nodes || {};
+    const startProj = this._projectPointToRoad(fromPos.x, fromPos.y);
+    if (!startProj) return null;
+
+    let endProj = null;
+    let targetNodeId = null;
+    if (target.nodeId && nodes[target.nodeId]) {
+      targetNodeId = target.nodeId;
+      const [tx, ty] = nodes[targetNodeId];
+      endProj = { projX: tx, projY: ty, u: targetNodeId, v: targetNodeId, distToU: 0, distToV: 0, distToRoad: 0 };
+    } else {
+      endProj = this._projectPointToRoad(target.x, target.y);
+      if (!endProj) return null;
+    }
+
+    // Same road segment direct walk
+    if (
+      !targetNodeId &&
+      ((startProj.u === endProj.u && startProj.v === endProj.v) ||
+        (startProj.u === endProj.v && startProj.v === endProj.u))
+    ) {
+      return {
+        coords: [
+          { x: startProj.projX, y: startProj.projY },
+          { x: endProj.projX, y: endProj.projY },
+        ],
+        targetPos: { x: endProj.projX, y: endProj.projY },
+        targetNodeId: endProj.distToU <= endProj.distToV ? endProj.u : endProj.v,
+        distToRoad: endProj.distToRoad,
+      };
+    }
+
+    const startMap = { [startProj.u]: startProj.distToU };
+    if (startProj.v !== startProj.u) startMap[startProj.v] = startProj.distToV;
+
+    const goalSet = targetNodeId
+      ? { [targetNodeId]: 0 }
+      : { [endProj.u]: endProj.distToU, [endProj.v]: endProj.distToV };
+
+    const res = this._dijkstra(startMap, goalSet);
+    if (!res || !res.chain.length) return null;
+
+    const coords = [{ x: startProj.projX, y: startProj.projY }];
+    for (const nid of res.chain) {
+      const p = nodes[nid];
+      if (!p) continue;
+      const last = coords[coords.length - 1];
+      if (Math.hypot(p[0] - last.x, p[1] - last.y) > 0.25) {
+        coords.push({ x: p[0], y: p[1] });
+      }
+    }
+    const last = coords[coords.length - 1];
+    if (Math.hypot(endProj.projX - last.x, endProj.projY - last.y) > 0.25) {
+      coords.push({ x: endProj.projX, y: endProj.projY });
+    }
+
+    return {
+      coords,
+      targetPos: { x: endProj.projX, y: endProj.projY },
+      targetNodeId: targetNodeId || res.chain[res.chain.length - 1],
+      distToRoad: endProj.distToRoad,
+    };
+  }
+
+  _startGuidedWalkFromPath(pathInfo, { targetStopIdx = -1, keepTrail = false, onProgress = null, onArrive = null } = {}) {
+    if (!pathInfo || pathInfo.coords.length < 2) {
+      const tourT =
+        targetStopIdx >= 0 && targetStopIdx < this.stopArcTs.length
+          ? this.stopArcTs[targetStopIdx]
+          : this.roadNet?.nodeTourTs?.[pathInfo?.targetNodeId] ?? this.progress;
+      onArrive?.({ stopIdx: targetStopIdx, tourT, pos: this.travelerPos });
+      return true;
+    }
+
+    const built = buildFilletedPolyline(pathInfo.coords, false, Math.max(80, Math.min(320, Math.round(pathInfo.coords.length * 14))));
+    if (built.totalDist < 0.3) {
+      const tourT =
+        targetStopIdx >= 0 && targetStopIdx < this.stopArcTs.length
+          ? this.stopArcTs[targetStopIdx]
+          : this.roadNet?.nodeTourTs?.[pathInfo.targetNodeId] ?? this.progress;
+      onArrive?.({ stopIdx: targetStopIdx, tourT, pos: pathInfo.targetPos });
+      return true;
+    }
+
+    if (!keepTrail || !this.customTrailPts.length) {
+      this.customTrailPts = [{ x: this.travelerPos.x, y: this.travelerPos.y }];
+    }
+
+    // Pleasant visible speed: ~13.5..18 %/sec so cross-island walks take ~4-6s
+    const speed = clamp(built.totalDist / 3.8, 10.5, 19.5);
+    const tourT =
+      targetStopIdx >= 0 && targetStopIdx < this.stopArcTs.length
+        ? this.stopArcTs[targetStopIdx]
+        : this.roadNet?.nodeTourTs?.[pathInfo.targetNodeId] ?? this.progress;
+
+    this.guidedPaused = false;
+    this.guidedWalk = {
+      pts: built.points,
+      totalDist: built.totalDist,
+      traveled: 0,
+      speed,
+      targetPos: pathInfo.targetPos,
+      targetStopIdx,
+      tourT,
+      onProgress,
+      onArrive,
+    };
+    this.isWalking = true;
+    this.walkTargetRing.setAttribute('cx', ((pathInfo.targetPos.x / 100) * SVG_W).toFixed(1));
+    this.walkTargetRing.setAttribute('cy', ((pathInfo.targetPos.y / 100) * SVG_H).toFixed(1));
+    this.walkTargetRing.setAttribute('opacity', '1');
+    return true;
+  }
+
+  walkToStop(stopIdx, opts = {}) {
+    const stop = this.continent?.stops?.[stopIdx];
+    if (!stop) return false;
+    const pathInfo = this._shortestPathCoords(this.travelerPos, {
+      nodeId: stop.nodeId,
+      x: stop.x,
+      y: stop.y,
+    });
+    if (!pathInfo) return false;
+    return this._startGuidedWalkFromPath(pathInfo, { ...opts, targetStopIdx: stopIdx });
+  }
+
+  walkToRoadNear(xPct, yPct, opts = {}) {
+    const maxSnapDist = opts.maxSnapDist ?? 11;
+    const pathInfo = this._shortestPathCoords(this.travelerPos, { x: xPct, y: yPct });
+    if (!pathInfo || pathInfo.distToRoad > maxSnapDist) return false;
+    // Detect if clicked spot is right next to a landmark stop
+    let nearStopIdx = -1;
+    let bestStopD = 4.5;
+    (this.continent?.stops || []).forEach((s, idx) => {
+      const d = Math.hypot(s.x - pathInfo.targetPos.x, s.y - pathInfo.targetPos.y);
+      if (d < bestStopD) {
+        bestStopD = d;
+        nearStopIdx = idx;
+      }
+    });
+    return this._startGuidedWalkFromPath(pathInfo, { ...opts, targetStopIdx: nearStopIdx });
+  }
+
+  isGuidedWalking() {
+    return Boolean(this.guidedWalk);
+  }
+
+  setGuidedPaused(paused) {
+    this.guidedPaused = Boolean(paused);
+    if (this.guidedWalk) {
+      this.isWalking = !this.guidedPaused;
+      this.travelerEl.classList.toggle('walking', this.isWalking);
+      this.buddyEl.classList.toggle('walking', this.isWalking);
+    }
+  }
+
+  cancelGuidedWalk() {
+    this.guidedWalk = null;
+    this.guidedPaused = false;
+    if (this.walkTargetRing) this.walkTargetRing.setAttribute('opacity', '0');
+  }
+
+  clearCustomTrail() {
+    this.customTrailPts = [];
+  }
+
+  _drawCustomTrail() {
+    const pts = this.customTrailPts;
+    if (pts.length < 2) {
+      this.trailHalo.setAttribute('d', '');
+      this.trailCore.setAttribute('d', '');
+      this.walkStartDot.setAttribute('opacity', '0');
+      return;
+    }
+    let d = '';
+    let sx = 0;
+    let sy = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const px = (pts[i].x / 100) * SVG_W;
+      const py = (pts[i].y / 100) * SVG_H;
+      if (i === 0) {
+        d = `M ${px.toFixed(1)} ${py.toFixed(1)}`;
+        sx = px;
+        sy = py;
+      } else {
+        d += ` L ${px.toFixed(1)} ${py.toFixed(1)}`;
+      }
+    }
+    this.trailHalo.setAttribute('d', d);
+    this.trailCore.setAttribute('d', d);
+    this.walkStartDot.setAttribute('cx', sx.toFixed(1));
+    this.walkStartDot.setAttribute('cy', sy.toFixed(1));
+    this.walkStartDot.setAttribute('opacity', '1');
+  }
+
+  _stepGuidedWalk(dt) {
+    const gw = this.guidedWalk;
+    if (!gw || this.guidedPaused) return;
+    const prevTraveled = gw.traveled;
+    gw.traveled = Math.min(gw.totalDist, gw.traveled + gw.speed * dt);
+    const deltaUnits = gw.traveled - prevTraveled;
+
+    const u = gw.totalDist > 0 ? clamp(gw.traveled / gw.totalDist, 0, 1) : 1;
+    const idx = Math.min(gw.pts.length - 1, Math.floor(u * (gw.pts.length - 1)));
+    const pt = gw.pts[idx];
+
+    this.travelerPos = { x: pt.x, y: pt.y };
+    if (Math.abs(pt.tx) > 0.08) this.facingLeft = pt.tx < 0;
+
+    // Buddy trails ~2.2 units behind along guided path
+    const buddyIdx = Math.max(0, idx - Math.round((2.2 / Math.max(1, gw.totalDist)) * (gw.pts.length - 1)));
+    const bPt = gw.pts[buddyIdx];
+
+    this.travelerEl.style.left = `${pt.x}%`;
+    this.travelerEl.style.top = `${pt.y}%`;
+    this.buddyEl.style.left = `${bPt.x}%`;
+    this.buddyEl.style.top = `${bPt.y}%`;
+    this.travelerEl.classList.add('walking');
+    this.buddyEl.classList.add('walking');
+    this.travelerEl.classList.toggle('face-left', this.facingLeft);
+    this.buddyEl.classList.toggle('face-left', this.facingLeft);
+
+    const lastTrail = this.customTrailPts[this.customTrailPts.length - 1];
+    if (!lastTrail || Math.hypot(pt.x - lastTrail.x, pt.y - lastTrail.y) > 0.55) {
+      this.customTrailPts.push({ x: pt.x, y: pt.y });
+      if (this.customTrailPts.length > 260) this.customTrailPts.shift();
+      this._drawCustomTrail();
+    }
+
+    if (this.cameraMode === 'follow' && !this.pannedAway) {
+      this.targetCamX = pt.x;
+      this.targetCamY = pt.y;
+    }
+
+    if (deltaUnits > 0 && gw.onProgress) {
+      gw.onProgress(deltaUnits);
+    }
+
+    if (gw.traveled >= gw.totalDist) {
+      const done = gw;
+      this.guidedWalk = null;
+      this.isWalking = false;
+      this.travelerEl.classList.remove('walking');
+      this.buddyEl.classList.remove('walking');
+      this.walkTargetRing.setAttribute('opacity', '0');
+      this.progress = normT(done.tourT);
+      done.onArrive?.({ stopIdx: done.targetStopIdx, tourT: done.tourT, pos: this.travelerPos });
+    }
   }
 
   getStopArcTs() {
@@ -615,6 +1059,7 @@ export class OnionDiorama25D {
   }
 
   setTravelerProgress(progress, sessionStartProgress, isWalking) {
+    if (this.guidedWalk) return;
     this.progress = normT(progress);
     this.sessionStartProgress = normT(sessionStartProgress);
     this.isWalking = isWalking;
@@ -743,8 +1188,9 @@ export class OnionDiorama25D {
       this.facingLeft = pt.tx < 0;
     }
 
-    // Buddy trails gently ~2.4% behind along spline
-    const buddyPt = this._sampleSpline(this.progress - 0.022);
+    // Buddy trails gently ~2.2 units behind along tour polyline
+    const buddyOffsetT = this.roadNet?.totalDist ? 2.2 / this.roadNet.totalDist : 0.012;
+    const buddyPt = this._sampleSpline(this.progress - buddyOffsetT);
     this.travelerEl.style.left = `${pt.x}%`;
     this.travelerEl.style.top = `${pt.y}%`;
     this.buddyEl.style.left = `${buddyPt.x}%`;
@@ -754,38 +1200,42 @@ export class OnionDiorama25D {
     this.travelerEl.classList.toggle('face-left', this.facingLeft);
     this.buddyEl.classList.toggle('face-left', this.facingLeft);
 
-    // Subtle ground-only walked breadcrumb (NEVER full-island dashed line!)
-    const startT = normT(this.sessionStartProgress);
-    const curT = normT(this.progress);
-    let delta = curT - startT;
-    if (delta < 0) delta += 1;
-
-    if (delta > 0.004 && delta < 0.995) {
-      const steps = Math.max(8, Math.min(180, Math.round(delta * 260)));
-      let d = '';
-      let sx = 0;
-      let sy = 0;
-      for (let i = 0; i <= steps; i++) {
-        const sp = this._sampleSpline(startT + (delta * i) / steps);
-        const px = (sp.x / 100) * SVG_W;
-        const py = (sp.y / 100) * SVG_H;
-        if (i === 0) {
-          d = `M ${px.toFixed(1)} ${py.toFixed(1)}`;
-          sx = px;
-          sy = py;
-        } else {
-          d += ` L ${px.toFixed(1)} ${py.toFixed(1)}`;
-        }
-      }
-      this.trailHalo.setAttribute('d', d);
-      this.trailCore.setAttribute('d', d);
-      this.walkStartDot.setAttribute('cx', sx.toFixed(1));
-      this.walkStartDot.setAttribute('cy', sy.toFixed(1));
-      this.walkStartDot.setAttribute('opacity', '1');
+    if (this.customTrailPts.length >= 2) {
+      this._drawCustomTrail();
     } else {
-      this.trailHalo.setAttribute('d', '');
-      this.trailCore.setAttribute('d', '');
-      this.walkStartDot.setAttribute('opacity', '0');
+      // Subtle ground-only walked breadcrumb along tour (NEVER full-island dashed line!)
+      const startT = normT(this.sessionStartProgress);
+      const curT = normT(this.progress);
+      let delta = curT - startT;
+      if (delta < 0) delta += 1;
+
+      if (delta > 0.002 && delta < 0.995) {
+        const steps = Math.max(10, Math.min(260, Math.round(delta * 460)));
+        let d = '';
+        let sx = 0;
+        let sy = 0;
+        for (let i = 0; i <= steps; i++) {
+          const sp = this._sampleSpline(startT + (delta * i) / steps);
+          const px = (sp.x / 100) * SVG_W;
+          const py = (sp.y / 100) * SVG_H;
+          if (i === 0) {
+            d = `M ${px.toFixed(1)} ${py.toFixed(1)}`;
+            sx = px;
+            sy = py;
+          } else {
+            d += ` L ${px.toFixed(1)} ${py.toFixed(1)}`;
+          }
+        }
+        this.trailHalo.setAttribute('d', d);
+        this.trailCore.setAttribute('d', d);
+        this.walkStartDot.setAttribute('cx', sx.toFixed(1));
+        this.walkStartDot.setAttribute('cy', sy.toFixed(1));
+        this.walkStartDot.setAttribute('opacity', '1');
+      } else {
+        this.trailHalo.setAttribute('d', '');
+        this.trailCore.setAttribute('d', '');
+        this.walkStartDot.setAttribute('opacity', '0');
+      }
     }
 
     if (snapCamera) {
@@ -837,8 +1287,8 @@ export class OnionDiorama25D {
       // Only place 1 neat roadside NPC per stop so the miniature world stays airy
       if (slot > 0) continue;
 
-      const offsetX = idx % 2 === 0 ? 4.2 : -4.2;
-      const offsetY = 3.2;
+      const offsetX = idx % 2 === 0 ? 2.6 : -2.6;
+      const offsetY = 1.6;
       list.push({
         enc,
         x: clamp(stop.x + offsetX, 8, 92),
@@ -1076,6 +1526,10 @@ export class OnionDiorama25D {
     this._raf = requestAnimationFrame((t) => this._loop(t));
     const dt = Math.min(0.05, Math.max(0.001, (ts - this._lastTs) / 1000));
     this._lastTs = ts;
+
+    if (this.guidedWalk) {
+      this._stepGuidedWalk(dt);
+    }
 
     // Smooth critically-damped camera interpolation
     const ease = 1 - Math.exp(-7.5 * dt);

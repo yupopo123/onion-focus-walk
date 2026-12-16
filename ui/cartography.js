@@ -267,6 +267,65 @@ function buildMeanderingLoop(stopPts) {
   return { raw, stopTs, sampleAt };
 }
 
+/**
+ * Build a clean filleted loop directly from continent.roadGraph.tour so the 2D
+ * cartographic map matches the exact painted roads & bridges of the 2K diorama.
+ */
+function buildMapTourLoop(continent, w, h, pad) {
+  const rg = continent.roadGraph;
+  if (!rg || !rg.nodes || !rg.tour?.length) {
+    const pts = continent.stops.map((s) => toMapXY(s.x, s.y, w, h, pad));
+    return buildMeanderingLoop(pts);
+  }
+
+  const raw = rg.tour.map((nid) => {
+    const p = rg.nodes[nid] || [50, 50];
+    return toMapXY(p[0], p[1], w, h, pad);
+  });
+
+  const cum = [0];
+  let total = 0;
+  for (let i = 1; i <= raw.length; i++) {
+    const a = raw[i - 1];
+    const b = raw[i % raw.length];
+    total += Math.hypot(b.x - a.x, b.y - a.y);
+    cum.push(total);
+  }
+
+  const nodeFirstT = {};
+  rg.tour.forEach((nid, i) => {
+    if (nodeFirstT[nid] === undefined) {
+      nodeFirstT[nid] = total > 0 ? cum[i] / total : 0;
+    }
+  });
+
+  const stopTs = continent.stops.map((s, idx) =>
+    s.nodeId && nodeFirstT[s.nodeId] !== undefined ? nodeFirstT[s.nodeId] : idx / continent.stops.length
+  );
+
+  const sampleAt = (t) => {
+    const nt = ((t % 1) + 1) % 1;
+    const target = nt * total;
+    let lo = 0;
+    let hi = raw.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (cum[mid + 1] < target) lo = mid + 1;
+      else hi = mid;
+    }
+    const segLen = Math.max(1e-6, cum[lo + 1] - cum[lo]);
+    const alpha = (target - cum[lo]) / segLen;
+    const a = raw[lo];
+    const b = raw[(lo + 1) % raw.length];
+    return {
+      x: a.x + (b.x - a.x) * alpha,
+      y: a.y + (b.y - a.y) * alpha,
+    };
+  };
+
+  return { raw, stopTs, sampleAt };
+}
+
 export function drawCartographicMap(canvas, continent, startT, endT, opts = {}) {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const w = canvas.clientWidth || 440;
@@ -390,27 +449,48 @@ export function drawCartographicMap(canvas, continent, startT, endT, opts = {}) 
   });
   ctx.restore();
 
-  // 4. Compute meandering closed street loop through continent stops
+  // 4. Compute exact road-graph street loop matching the 2K diorama's painted roads & bridges
   const stopPts = continent.stops.map((s, idx) => ({
     ...toMapXY(s.x, s.y, w, h, pad),
     idx,
     stop: s,
   }));
-  const loop = buildMeanderingLoop(stopPts);
+  const loop = buildMapTourLoop(continent, w, h, pad);
 
-  // Full loop white street casing + bright white road
+  // Draw full road network edges (all branches & bridges) in crisp white with subtle casing
   ctx.save();
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
-  ctx.beginPath();
-  loop.raw.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-  ctx.closePath();
-  ctx.strokeStyle = 'rgba(130, 145, 160, 0.28)';
-  ctx.lineWidth = 6.2;
-  ctx.stroke();
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 4.2;
-  ctx.stroke();
+  const rg = continent.roadGraph;
+  if (rg && rg.nodes && rg.edges?.length) {
+    const drawAllEdges = (color, width) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      for (const chain of rg.edges) {
+        ctx.beginPath();
+        chain.forEach((nid, i) => {
+          const rawP = rg.nodes[nid];
+          if (!rawP) return;
+          const pt = toMapXY(rawP[0], rawP[1], w, h, pad);
+          if (i === 0) ctx.moveTo(pt.x, pt.y);
+          else ctx.lineTo(pt.x, pt.y);
+        });
+        ctx.stroke();
+      }
+    };
+    drawAllEdges('rgba(130, 145, 160, 0.28)', 5.6);
+    drawAllEdges('#ffffff', 3.8);
+  } else {
+    ctx.beginPath();
+    loop.raw.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+    ctx.closePath();
+    ctx.strokeStyle = 'rgba(130, 145, 160, 0.28)';
+    ctx.lineWidth = 6.2;
+    ctx.stroke();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 4.2;
+    ctx.stroke();
+  }
   ctx.restore();
 
   // 5. Map external [startT, endT] onto loop's meandering arc-length cleanly
