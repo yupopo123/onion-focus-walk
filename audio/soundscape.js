@@ -273,25 +273,26 @@ export class SoundscapeEngine {
   }
 
   /**
-   * 3D Coordinate Distance Spatial Mixing:
+   * 2.5D Diorama Coordinate Distance Spatial Mixing (0..100% coordinates):
    * - Water gets louder as traveler walks near lakes/harbors/bridges
    * - Rain / Storm automatically silences forest birds
    */
-  updateSpatial(pos3D, emitters, weather) {
+  updateSpatial(pos, emitters, weather) {
     this.rainSilencesBirds = weather === 'rain' || weather === 'aurora';
-    if (!emitters || !pos3D) return;
+    if (!emitters || !pos) return;
+    const py = pos.y !== undefined ? pos.y : pos.z;
 
     const minDist = (pts) => {
-      if (!pts?.length) return 30;
+      if (!pts?.length) return 45;
       let m = 999;
-      for (const [ex, ez] of pts) {
-        const d = Math.hypot(pos3D.x - ex, pos3D.z - ez);
+      for (const [ex, ey] of pts) {
+        const d = Math.hypot(pos.x - ex, py - ey);
         if (d < m) m = d;
       }
       return m;
     };
 
-    const prox = (d) => Math.max(0.35, Math.min(1.5, 1.5 - d / 26));
+    const prox = (d) => Math.max(0.35, Math.min(1.5, 1.5 - d / 42));
     this.spatialMult.water = prox(minDist(emitters.water));
     this.spatialMult.birds = this.rainSilencesBirds ? 0 : prox(minDist(emitters.forest));
     this.spatialMult.bell = prox(minDist(emitters.bell));

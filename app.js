@@ -12,7 +12,7 @@ import {
   CATEGORY_COLORS,
   renderTravelerSvg,
 } from './data/worldview.js';
-import { OnionWorld3D } from './scene/world3d.js';
+import { OnionDiorama25D } from './scene/diorama25d.js';
 import { drawCartographicMap, drawStampCanvas } from './ui/cartography.js';
 import { SoundscapeEngine } from './audio/soundscape.js';
 
@@ -129,7 +129,8 @@ class OnionWalkV2 {
 
   _cacheDom() {
     this.el = {
-      worldCanvas: document.getElementById('worldCanvas'),
+      dioramaViewport: document.getElementById('dioramaViewport'),
+      weatherCanvas: document.getElementById('weatherCanvas'),
       overlayLabels: document.getElementById('overlayLabels'),
       mainTimerText: document.getElementById('mainTimerText'),
       mainPlaceSub: document.getElementById('mainPlaceSub'),
@@ -253,7 +254,7 @@ class OnionWalkV2 {
   }
 
   _init3DWorld() {
-    this.world = new OnionWorld3D(this.el.worldCanvas, () => {});
+    this.world = new OnionDiorama25D(this.el.dioramaViewport, this.el.weatherCanvas);
     this.world.onFrameOverlay = () => this._syncProjectedLabels();
 
     const c = this.getActiveContinent();
@@ -262,6 +263,7 @@ class OnionWalkV2 {
       progress: prog,
       sessionStartProgress: prog,
       travelerCfg: {
+        travelerId: this.state.selectedTravelerId,
         hatId: this.state.selectedHatId,
         coatId: this.state.selectedCoatId,
         buddyId: this.state.selectedBuddyId,
@@ -1056,6 +1058,7 @@ class OnionWalkV2 {
       progress: prog,
       sessionStartProgress: prog,
       travelerCfg: {
+        travelerId: this.state.selectedTravelerId,
         hatId: this.state.selectedHatId,
         coatId: this.state.selectedCoatId,
         buddyId: this.state.selectedBuddyId,
@@ -1063,7 +1066,7 @@ class OnionWalkV2 {
       encounters: ENCOUNTERS,
     });
     this._renderAll();
-    this.showToast(`🌍 已降落 ${c.name} 3D 微缩街区`);
+    this.showToast(`🌍 已降落 ${c.name} 微缩沙盘街区`);
   }
 
   /* ---------------- Wardrobe Modal ---------------- */
@@ -1132,6 +1135,7 @@ class OnionWalkV2 {
   _syncWardrobe3D() {
     this.saveState();
     this.world.updateWardrobe({
+      travelerId: this.state.selectedTravelerId,
       hatId: this.state.selectedHatId,
       coatId: this.state.selectedCoatId,
       buddyId: this.state.selectedBuddyId,
@@ -1394,7 +1398,7 @@ class OnionWalkV2 {
         <div class="j-codex-card ${ok ? '' : 'locked'}">
           <div style="font-size:13.5px;font-weight:800">${ok ? e.icon : '❓'} ${ok ? e.title : '待街头偶遇'}</div>
           <div style="font-size:11px;color:#c93d32;margin:2px 0">${e.hint}</div>
-          <div style="font-size:11.5px;color:#475569">${ok ? e.story : '可在 3D 街道直接点击遇见的老师，或在对应时空条件完成专注解锁。'}</div>
+          <div style="font-size:11.5px;color:#475569">${ok ? e.story : '可在微缩沙盘街角直接点击遇见的老师，或在对应时空条件完成专注解锁。'}</div>
         </div>
       `;
     }).join('');

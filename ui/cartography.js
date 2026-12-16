@@ -4,10 +4,10 @@
  * dynamic red route segments, and textured postal stamps for Postcards & Travel Journal (`zh_05`).
  */
 
-function toMapXY(x, z, width, height, pad = 42) {
-  // World coords roughly span [-24, 24] x [-26, 22]
-  const nx = (x + 25) / 50;
-  const ny = (z + 27) / 50;
+function toMapXY(x, y, width, height, pad = 38) {
+  // Diorama island coords span roughly x:[18..82], y:[10..78] in 0..100%
+  const nx = Math.max(0, Math.min(1, (x - 16) / 68));
+  const ny = Math.max(0, Math.min(1, (y - 9) / 70));
   return {
     x: pad + nx * (width - pad * 2),
     y: pad + ny * (height - pad * 2),
@@ -83,7 +83,7 @@ export function drawCartographicMap(canvas, continent, startT, endT, opts = {}) 
 
   // Compute full loop screen coords
   const stopPts = continent.stops.map((s) => ({
-    ...toMapXY(s.x, s.z, w, h, 38),
+    ...toMapXY(s.x, s.y, w, h, 38),
     stop: s,
   }));
 

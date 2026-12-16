@@ -7,23 +7,18 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="葱星漫步" />
   <meta name="theme-color" content="#3b98cf" />
-  <title>葱星漫步 · OnionWalk — 3D微缩沙盘专注漫步</title>
+  <title>葱星漫步 · OnionWalk — 2.5D微缩沙盘专注漫步</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
   <link rel="apple-touch-icon" href="./assets/icon.svg" />
   <link rel="stylesheet" href="./styles.css" />
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "./vendor/three.module.js",
-        "three/addons/": "./vendor/"
-      }
-    }
-  </script>
 </head>
 <body>
-  <!-- Full-Viewport Unobstructed Real-Time 3D Tilt-Shift Miniature World -->
-  <canvas id="worldCanvas" class="world-canvas" aria-label="洋葱星球 3D 微缩漫步世界"></canvas>
+  <!-- Full-Viewport Unobstructed 2K Concept-4 Living Miniature Sandtable -->
+  <div id="dioramaViewport" class="diorama-viewport" aria-label="洋葱星球 2K 微缩沙盘漫步世界"></div>
+
+  <!-- 60fps Atmospheric Weather Canvas (Sunlit Motes / Rain / Snow / Aurora) -->
+  <canvas id="weatherCanvas" class="weather-canvas" aria-hidden="true"></canvas>
 
   <!-- Subtle Edge-Only Tilt-Shift Lens Blur (keeps center 80% 100% razor-sharp) -->
   <div class="tiltshift-blur tiltshift-top" aria-hidden="true"></div>
@@ -157,7 +152,7 @@
       <div class="panel-head">
         <div>
           <h2>🌍 洋葱星球微缩沙盘 · 漫步大陆选择</h2>
-          <p class="panel-sub">切换大陆即刻加载对应 3D 微缩街景与空间声景 · 点击沙盘或下方卡片登岛</p>
+          <p class="panel-sub">切换大陆即刻加载对应 2K 微缩沙盘街景与空间声景 · 点击沙盘或下方卡片登岛</p>
         </div>
         <button class="panel-close" data-close="planetModal">×</button>
       </div>
@@ -177,12 +172,12 @@
       <div class="panel-head">
         <div>
           <h2>👔 小旅人装扮与洋葱学园伙伴</h2>
-          <p class="panel-sub">换上的 3D 帽子、风衣配色与随行萌宠会实时呈现在 3D 沙盘世界中</p>
+          <p class="panel-sub">换上的手绘帽子、风衣配色与随行萌宠会实时呈现在微缩沙盘世界中</p>
         </div>
         <button class="panel-close" data-close="wardrobeModal">×</button>
       </div>
       <div class="panel-scroll">
-        <h3 class="sub-head">👒 帽子装扮（6 款 3D 建模）</h3>
+        <h3 class="sub-head">👒 帽子装扮（6 款微缩手绘）</h3>
         <div id="hatGrid" class="chip-grid"></div>
 
         <h3 class="sub-head">🧥 风衣配色（6 款）</h3>
